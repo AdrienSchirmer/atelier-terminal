@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Local terminal window only",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:webview:allow-set-webview-zoom"]
+}
