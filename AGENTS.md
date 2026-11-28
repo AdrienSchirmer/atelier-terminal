@@ -4,7 +4,7 @@ Applies to this entire repository. Read this file, both READMEs, and the relevan
 
 ## Product priorities
 
-1. Keyboard navigation and shortcuts are core functionality, not polish. Every new interactive control must be reachable and usable without a mouse.
+1. Keyboard navigation and shortcuts are core functionality, not polish.
 2. Preserve the minimal black/grayscale appearance, compact controls, and 12 px default terminal font. Do not add decorative branding, colorful UI accents, marketing copy, or unrelated features.
 3. Preserve real shell behavior, process cleanup, privacy, and responsive resizing.
 
