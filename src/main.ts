@@ -50,18 +50,16 @@ const icons: Record<string, string> = {
 const icon = (name: string) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
-    <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="find" class="icon-button" title="Find in terminal (⌘ F)" aria-label="Find in terminal">${icon('search')}</button><button id="split" class="toolbar-button" aria-label="Split terminal" title="Split terminal (⌘ D)">${icon('split')}<span>Split</span></button><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button></div></header>
+    <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="find" class="icon-button" title="Find in terminal (⌘ F)" aria-label="Find in terminal">${icon('search')}</button><button id="split" class="toolbar-button" aria-label="Split terminal" title="Split terminal (⌘ D)">${icon('split')}<span>Split</span></button><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button><button id="settings" class="icon-button" title="Preferences (⌘ ,)" aria-label="Preferences">${icon('settings')}</button></div></header>
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-label"><span>Terminals</span><button id="add-workspace" class="icon-button" title="New workspace" aria-label="New workspace">${icon('plus')}</button></div>
     <nav id="workspaces" aria-label="Terminals"></nav>
     <button id="new-workspace" class="new-workspace">${icon('plus')}<span>New workspace</span><kbd>⌘ T</kbd></button>
-    <div class="sidebar-bottom"><button id="settings" class="settings-button">${icon('settings')}<span>Preferences</span><kbd>⌘ ,</kbd></button></div>
   </aside>
   <main>
 
     <div id="search-bar" class="search-bar" hidden><label for="search-input">Find in terminal</label><input id="search-input" placeholder="Search output…" autocomplete="off"/><span id="search-result" role="status"></span><button id="search-prev" title="Previous match" aria-label="Previous match">↑</button><button id="search-next" title="Next match" aria-label="Next match">↓</button><button id="search-close" class="icon-button" aria-label="Close search">${icon('close')}</button></div>
     <section id="stage" aria-label="Terminal panes"></section>
-    <footer><span class="footer-left"><span class="status-dot" id="connection-dot"></span><span id="connection">Starting shell</span><span class="footer-divider">/</span><span id="folder-label">Home</span></span><span class="footer-right"><span id="dimensions"></span><span class="footer-divider">/</span><span>⌘ K clear</span><span class="footer-divider">/</span><span>UTF-8</span></span></footer>
   </main>
   <div id="toast" role="status" hidden></div>
   <dialog id="workspace-dialog"><form id="workspace-form"><h1>New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" placeholder="My project"/><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
@@ -100,12 +98,6 @@ function setSidebarHidden(hidden: boolean) {
 
 function updateChrome() {
   const workspace = current();
-  const pane = activePane();
-  $('#folder-label').textContent = shortPath(pane?.cwd || workspace?.cwd || '~');
-  $('#folder-label').title = 'Starting folder (updated if your shell emits OSC 7)';
-  $('#dimensions').textContent = pane ? `${pane.terminal.cols} × ${pane.terminal.rows}` : '';
-  $('#connection').textContent = pane ? ({ starting: 'Starting shell', running: 'Shell connected', ended: 'Session ended', error: 'Connection failed', preview: 'Browser preview' })[pane.status] : 'No active shell';
-  $('#connection-dot').classList.toggle('inactive', pane?.status !== 'running');
   $('#split').toggleAttribute('disabled', !workspace || workspace.panes.length >= 4);
   for (const item of workspaces) {
     for (const itemPane of item.panes) {
