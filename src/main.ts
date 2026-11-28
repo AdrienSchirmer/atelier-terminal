@@ -15,7 +15,22 @@ type Pane = {
   status: 'starting' | 'running' | 'ended' | 'error' | 'preview';
   title: string; cwd: string; disposed: boolean; ready: Promise<void>;
 };
-type Workspace = { key: string; name: string; cwd: string; panes: Pane[]; activePane: string; element: HTMLElement };
+type SplitColorId = 'default' | 'red' | 'amber' | 'green' | 'cyan' | 'blue' | 'purple' | 'rose';
+type SplitColorOption = { id: SplitColorId; label: string; accent?: string };
+const SPLIT_COLORS: SplitColorOption[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'red', label: 'Red', accent: '#e69494' },
+  { id: 'amber', label: 'Amber', accent: '#dbbd87' },
+  { id: 'green', label: 'Green', accent: '#a6c7a0' },
+  { id: 'cyan', label: 'Cyan', accent: '#91c5c9' },
+  { id: 'blue', label: 'Blue', accent: '#8db5dc' },
+  { id: 'purple', label: 'Purple', accent: '#bba8d6' },
+  { id: 'rose', label: 'Rose', accent: '#dfa0be' },
+];
+type Workspace = {
+  key: string; name: string; cwd: string; panes: Pane[]; activePane: string; element: HTMLElement;
+  groupName?: string; groupColor?: SplitColorId;
+};
 
 const desktop = isTauri();
 const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
@@ -51,6 +66,8 @@ const icons: Record<string, string> = {
   folder: '<path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11H3Z"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
   arrow: '<path d="m8 5 7 7-7 7"/>',
+  edit: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+  check: '<path d="m5 12 5 5L20 7"/>',
 };
 const icon = (name: string) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -80,6 +97,7 @@ app.innerHTML = `
     <div class="palette-footer" aria-hidden="true"><span>↑↓ navigate</span><span>↵ select</span><span>Esc close</span></div>
   </dialog>
   <dialog id="workspace-dialog"><form id="workspace-form"><h1>New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" placeholder="My project"/><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
+  <dialog id="split-group-dialog" closedby="any" aria-labelledby="split-group-title"><form id="split-group-form"><h1 id="split-group-title">Split group</h1><label for="split-group-name">Name</label><input id="split-group-name" maxlength="40" placeholder="Split" autocomplete="off" autofocus/><p class="field-hint">Leave blank to use the default Split label.</p><fieldset class="color-fieldset"><legend>Color <output id="split-group-color-value">Default</output></legend><div id="split-group-colors" class="color-swatches" role="radiogroup" aria-label="Split group color"></div></fieldset><p class="field-hint">↑ / ↓ move between options. ← / → choose a color.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Save ${icon('arrow')}</button></div></form></dialog>
   <dialog id="preferences-dialog"><h1>Preferences</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div id="preferences-shortcuts" class="shortcut-list"><span>Command palette</span><kbd>${formatShortcut('P')}</kbd><span>New workspace</span><kbd>⌘ T</kbd><span>Split terminal</span><kbd>⌘ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Find in terminal</span><kbd>${formatShortcut('F')}</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Preferences stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
   <dialog id="close-dialog"><h1>Close this terminal?</h1><p>This ends the shell and may interrupt commands running in this pane.</p><div class="dialog-actions"><button data-dismiss>Keep open</button><button id="confirm-close" class="danger">Close terminal</button></div></dialog>
 `;
@@ -96,16 +114,38 @@ function toast(message: string) {
 function focusTerminal() { activePane()?.terminal.focus(); }
 function shortPath(path: string) { return path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'); }
 
+function splitGroupDisplayName(workspace: Workspace) {
+  return workspace.groupName?.trim() || 'Split';
+}
+function splitColorInfo(color?: SplitColorId): SplitColorOption {
+  return SPLIT_COLORS.find(option => option.id === color) ?? SPLIT_COLORS[0];
+}
+function syncWorkspaceGroupState(workspace: Workspace) {
+  if (workspace.panes.length < 2) {
+    workspace.groupName = undefined;
+    workspace.groupColor = undefined;
+    delete workspace.element.dataset.groupColor;
+    return;
+  }
+  if (workspace.groupColor && workspace.groupColor !== 'default') {
+    workspace.element.dataset.groupColor = workspace.groupColor;
+  } else {
+    delete workspace.element.dataset.groupColor;
+  }
+}
+
 function setSidebarHidden(hidden: boolean) {
   sidebarHidden = hidden;
   const sidebar = $('#sidebar');
   const toggle = $('#toggle-sidebar');
   // Transfer focus to the visible navigation when its counterpart disappears.
   const focusedKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.tabKey : undefined;
+  const focusedGroupKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.groupKey : undefined;
   if ((hidden && sidebar.contains(document.activeElement)) || (!hidden && $('#top-tabs').contains(document.activeElement))) toggle.focus();
   sidebar.hidden = hidden;
   app.classList.toggle('sidebar-hidden', hidden);
   if (focusedKey) document.querySelector<HTMLButtonElement>(`${hidden ? '#top-tabs' : '#workspaces'} [data-tab-key="${focusedKey}"]`)?.focus();
+  else if (focusedGroupKey) document.querySelector<HTMLButtonElement>(`${hidden ? '#top-tabs' : '#workspaces'} [data-group-key="${focusedGroupKey}"]`)?.focus();
   toggle.setAttribute('aria-expanded', String(!hidden));
   toggle.setAttribute('aria-label', hidden ? 'Show sidebar' : 'Hide sidebar');
   toggle.title = `${hidden ? 'Show' : 'Hide'} sidebar (⌘ B)`;
@@ -152,15 +192,45 @@ function navigationGroup(parent: HTMLElement, owner: Workspace, groups: Map<stri
   if (owner.panes.length < 2) return parent;
   let group = groups.get(owner.key);
   if (!group) {
+    const displayName = splitGroupDisplayName(owner);
+    const color = splitColorInfo(owner.groupColor);
     group = document.createElement('div');
     group.className = `split-navigation-group ${horizontal ? 'horizontal' : 'vertical'}`;
+    if (color.id !== 'default') group.dataset.groupColor = color.id;
     group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', `${owner.name} · split · ${owner.panes.length} terminals`);
-    const label = document.createElement('span');
+    group.setAttribute('aria-label', `${displayName} · split · ${owner.panes.length} terminals`);
+    const label = document.createElement('button');
+    label.type = 'button';
     label.className = 'split-group-label';
-    label.innerHTML = icon('split');
-    if (!horizontal) label.append(`Split · ${owner.panes.length}`);
-    label.title = `Split · ${owner.panes.length} terminals`;
+    label.dataset.groupKey = owner.key;
+    label.title = `${displayName} · ${owner.panes.length} terminals · Click to rename or change color`;
+    label.setAttribute('aria-label', `Edit split group ${displayName} (${owner.panes.length} terminals, ${color.label} color)`);
+    if (color.id !== 'default') {
+      const swatch = document.createElement('span');
+      swatch.className = 'split-group-swatch';
+      swatch.setAttribute('aria-hidden', 'true');
+      label.append(swatch);
+    }
+    label.insertAdjacentHTML('beforeend', icon('split'));
+    if (!horizontal) {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'split-group-name';
+      nameSpan.textContent = displayName;
+      const countSpan = document.createElement('span');
+      countSpan.className = 'split-group-count';
+      countSpan.textContent = `· ${owner.panes.length}`;
+      const editSpan = document.createElement('span');
+      editSpan.className = 'split-group-edit';
+      editSpan.setAttribute('aria-hidden', 'true');
+      editSpan.innerHTML = icon('edit');
+      label.append(nameSpan, countSpan, editSpan);
+    } else if (owner.groupName?.trim()) {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'split-group-name';
+      nameSpan.textContent = displayName;
+      label.append(nameSpan);
+    }
+    label.onclick = () => openSplitGroupDialog(owner);
     group.append(label);
     parent.append(group);
     groups.set(owner.key, group);
@@ -171,6 +241,7 @@ function navigationGroup(parent: HTMLElement, owner: Workspace, groups: Map<stri
 function renderSidebar() {
   const tabs = $('#top-tabs');
   const focusedTab = document.activeElement instanceof HTMLElement && tabs.contains(document.activeElement) ? document.activeElement.dataset.tabKey : undefined;
+  const focusedTopGroup = document.activeElement instanceof HTMLElement && tabs.contains(document.activeElement) ? document.activeElement.dataset.groupKey : undefined;
   if (draggingTerminal) return;
   normalizeTerminalOrder();
   tabs.replaceChildren();
@@ -194,11 +265,15 @@ function renderSidebar() {
     navigationGroup(tabs, owner, topGroups, true).append(tab);
     if (pane.key === focusedTab) tab.focus();
   }
-  const visibleTab = Array.from(tabs.querySelectorAll<HTMLButtonElement>('button')).find(tab => tab.dataset.tabKey === (focusedTab || activePane()?.key));
+  if (focusedTopGroup) tabs.querySelector<HTMLButtonElement>(`[data-group-key="${focusedTopGroup}"]`)?.focus();
+  const visibleTab = Array.from(tabs.querySelectorAll<HTMLButtonElement>('button')).find(tab =>
+    focusedTopGroup ? tab.dataset.groupKey === focusedTopGroup : tab.dataset.tabKey === (focusedTab || activePane()?.key)
+  );
   visibleTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
   const nav = $('#workspaces');
   const focusedKey = document.activeElement instanceof HTMLElement && nav.contains(document.activeElement) ? document.activeElement.dataset.tabKey : undefined;
+  const focusedSideGroup = document.activeElement instanceof HTMLElement && nav.contains(document.activeElement) ? document.activeElement.dataset.groupKey : undefined;
   nav.replaceChildren();
   for (const [index, key] of terminalOrder.entries()) {
     const pane = allPanes.find(item => item.key === key);
@@ -211,12 +286,13 @@ function renderSidebar() {
     button.innerHTML = `<span class="workspace-icon">${icon('terminal')}</span><span class="workspace-copy"><span class="workspace-name"></span></span><span class="workspace-number"></span>`;
     button.querySelector('.workspace-name')!.textContent = pane.tabName;
     button.querySelector('.workspace-number')!.textContent = index < 9 ? `${index + 1}` : '';
-    button.title = `${pane.tabName} · ${owner.name}`;
+    button.title = `${pane.tabName} · ${owner.panes.length > 1 ? splitGroupDisplayName(owner) : owner.name}`;
     button.onclick = () => { selectTerminal(key, false); $('#workspaces').querySelector<HTMLButtonElement>(`[data-tab-key="${key}"]`)?.focus(); };
     installTabDrag(button, pane);
     navigationGroup(nav, owner, sideGroups, false).append(button);
     if (key === focusedKey) button.focus();
   }
+  if (focusedSideGroup) nav.querySelector<HTMLButtonElement>(`[data-group-key="${focusedSideGroup}"]`)?.focus();
 }
 
 function selectTerminal(key: string, focusInput = true) {
@@ -239,6 +315,7 @@ function moveTerminal(pane: Pane, target: Pane, before: boolean) {
   for (const workspace of new Set([source, destination])) {
     workspace.panes.forEach(item => workspace.element.append(item.element));
     workspace.element.dataset.count = String(workspace.panes.length);
+    syncWorkspaceGroupState(workspace);
     updatePaneDividers(workspace);
   }
   if (!source.panes.length) { source.element.remove(); workspaces.splice(workspaces.indexOf(source), 1); }
@@ -262,6 +339,7 @@ function unsplitTerminal(pane: Pane) {
   terminalOrder.splice(lastSibling + 1, 0, pane.key);
   for (const owner of [source, destination]) {
     owner.element.dataset.count = String(owner.panes.length);
+    syncWorkspaceGroupState(owner);
     updatePaneDividers(owner);
   }
   selectTerminal(pane.key);
@@ -499,6 +577,7 @@ function addPane(workspace: Workspace, cwd = workspace.cwd) {
   workspace.panes.push(pane);
   workspace.activePane = pane.key;
   workspace.element.dataset.count = String(workspace.panes.length);
+  syncWorkspaceGroupState(workspace);
   updatePaneDividers(workspace);
   pane.observer.observe(element.querySelector('.terminal-host')!);
   element.addEventListener('pointerdown', () => {
@@ -634,6 +713,7 @@ async function closePane(workspace: Workspace, pane: Pane) {
   workspace.panes = workspace.panes.filter(item => item !== pane);
   workspace.activePane = workspace.panes[0]?.key ?? '';
   workspace.element.dataset.count = String(workspace.panes.length);
+  syncWorkspaceGroupState(workspace);
   updatePaneDividers(workspace);
   if (!workspace.panes.length) {
     workspace.element.remove();
@@ -679,8 +759,10 @@ function paletteItems(): PaletteItem[] {
     if (!pane) continue;
     const owner = workspaces.find(item => item.panes.includes(pane));
     const isActive = pane.key === currentPane?.key;
+    const isSplit = !!owner && owner.panes.length > 1;
+    const groupColor = isSplit ? splitColorInfo(owner.groupColor) : undefined;
     const subtitleParts: string[] = [];
-    if (owner && owner.panes.length > 1) subtitleParts.push(`Split (${owner.panes.length})`);
+    if (isSplit) subtitleParts.push(`${splitGroupDisplayName(owner)} (${owner.panes.length})`);
     if (pane.title && pane.title !== 'shell') subtitleParts.push(pane.title);
     subtitleParts.push(shortPath(pane.cwd));
     items.push({
@@ -690,8 +772,12 @@ function paletteItems(): PaletteItem[] {
       subtitle: subtitleParts.join(' · '),
       badge: isActive ? 'Active' : undefined,
       shortcut: index < 9 ? `⌘ ${index + 1}` : undefined,
+      accentColor: groupColor?.accent,
       icon: 'terminal',
-      keywords: ['terminal', 'switch', 'tab', 'pane', 'open', owner?.name ?? '', pane.title, pane.cwd],
+      keywords: [
+        'terminal', 'switch', 'tab', 'pane', 'open',
+        owner?.name ?? '', owner?.groupName ?? '', groupColor?.label ?? '', pane.title, pane.cwd,
+      ],
       action: () => selectTerminal(pane.key, true),
     });
   }
@@ -740,15 +826,27 @@ function paletteItems(): PaletteItem[] {
   );
 
   if (currentWorkspace && currentWorkspace.panes.length > 1 && currentPane) {
-    items.push({
-      id: 'action:unsplit-terminal',
-      category: 'Actions',
-      title: 'Unsplit terminal',
-      subtitle: `Move ${currentPane.tabName} to its own view`,
-      icon: 'unsplit',
-      keywords: ['separate', 'detach', 'unsplit', 'pane', 'terminal'],
-      action: () => unsplitTerminal(currentPane),
-    });
+    items.push(
+      {
+        id: 'action:edit-split-group',
+        category: 'Actions',
+        title: 'Edit split group…',
+        subtitle: `Rename or change color of ${splitGroupDisplayName(currentWorkspace)}`,
+        accentColor: splitColorInfo(currentWorkspace.groupColor).accent,
+        icon: 'split',
+        keywords: ['rename', 'color', 'colour', 'split', 'group', 'label', 'edit', 'tint', 'tag', 'appearance'],
+        action: () => openSplitGroupDialog(currentWorkspace),
+      },
+      {
+        id: 'action:unsplit-terminal',
+        category: 'Actions',
+        title: 'Unsplit terminal',
+        subtitle: `Move ${currentPane.tabName} to its own view`,
+        icon: 'unsplit',
+        keywords: ['separate', 'detach', 'unsplit', 'pane', 'terminal'],
+        action: () => unsplitTerminal(currentPane),
+      },
+    );
   }
 
   items.push(
@@ -886,7 +984,143 @@ $('#workspace-form').onsubmit = event => {
   $<HTMLDialogElement>('#workspace-dialog').close();
   createWorkspace(name, cwd);
 };
-for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')) button.onclick = () => { button.closest('dialog')!.close(); focusTerminal(); };
+const splitGroupDialog = $<HTMLDialogElement>('#split-group-dialog');
+const splitGroupColors = $('#split-group-colors');
+let editingGroupWorkspace: Workspace | undefined;
+let selectedGroupColor: SplitColorId = 'default';
+let splitGroupOpenedFromNav = false;
+function selectSplitGroupColor(color: SplitColorId, moveFocus = false) {
+  selectedGroupColor = color;
+  $('#split-group-color-value').textContent = splitColorInfo(color).label;
+  for (const button of splitGroupColors.querySelectorAll<HTMLButtonElement>('.color-swatch')) {
+    const checked = button.dataset.color === color;
+    button.setAttribute('aria-checked', String(checked));
+    button.tabIndex = checked ? 0 : -1;
+    if (checked && moveFocus) button.focus();
+  }
+}
+for (const option of SPLIT_COLORS) {
+  const swatch = document.createElement('button');
+  swatch.type = 'button';
+  swatch.className = 'color-swatch';
+  swatch.setAttribute('role', 'radio');
+  swatch.setAttribute('aria-checked', 'false');
+  swatch.setAttribute('aria-label', option.label);
+  swatch.title = option.label;
+  swatch.dataset.color = option.id;
+  swatch.tabIndex = -1;
+  const dot = document.createElement('span');
+  dot.className = 'color-swatch-dot';
+  if (option.accent) dot.style.setProperty('--swatch-color', option.accent);
+  else dot.dataset.default = '';
+  dot.innerHTML = icon('check');
+  swatch.append(dot);
+  swatch.onclick = () => selectSplitGroupColor(option.id, true);
+  splitGroupColors.append(swatch);
+}
+function openSplitGroupDialog(workspace: Workspace) {
+  if (workspace.panes.length < 2 || document.querySelector('dialog[open]')) return;
+  editingGroupWorkspace = workspace;
+  splitGroupOpenedFromNav = document.body.classList.contains('app-navigation')
+    && document.activeElement instanceof HTMLElement
+    && document.activeElement.dataset.groupKey === workspace.key;
+  const nameInput = $<HTMLInputElement>('#split-group-name');
+  nameInput.value = workspace.groupName ?? '';
+  selectSplitGroupColor(workspace.groupColor ?? 'default');
+  splitGroupDialog.showModal();
+  nameInput.focus();
+  nameInput.select();
+}
+$('#split-group-name').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+});
+$('#split-group-form').onsubmit = event => {
+  event.preventDefault();
+  const workspace = editingGroupWorkspace;
+  if (workspace && workspace.panes.length >= 2) {
+    const trimmed = $<HTMLInputElement>('#split-group-name').value.trim();
+    workspace.groupName = trimmed || undefined;
+    workspace.groupColor = selectedGroupColor === 'default' ? undefined : selectedGroupColor;
+    syncWorkspaceGroupState(workspace);
+    updateChrome();
+  }
+  splitGroupDialog.close();
+};
+splitGroupDialog.addEventListener('close', () => {
+  const workspaceKey = editingGroupWorkspace?.key;
+  const restoreNav = splitGroupOpenedFromNav && document.body.classList.contains('app-navigation');
+  editingGroupWorkspace = undefined;
+  splitGroupOpenedFromNav = false;
+  if (document.querySelector('dialog[open]')) return;
+  if (restoreNav && workspaceKey) {
+    const target = $(sidebarHidden ? '#top-tabs' : '#workspaces').querySelector<HTMLButtonElement>(`[data-group-key="${workspaceKey}"]`);
+    if (target) { target.focus(); return; }
+  }
+  focusTerminal();
+});
+splitGroupDialog.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const inColors = !!active?.classList.contains('color-swatch');
+  const inActions = !!active?.closest('.dialog-actions');
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    event.stopPropagation();
+    const activeSwatch = splitGroupColors.querySelector<HTMLButtonElement>('.color-swatch[aria-checked="true"]')
+      ?? splitGroupColors.querySelector<HTMLButtonElement>('.color-swatch');
+    const controls = [
+      $<HTMLInputElement>('#split-group-name'),
+      activeSwatch,
+      ...Array.from(splitGroupDialog.querySelectorAll<HTMLButtonElement>('.dialog-actions button:not(:disabled)')),
+    ].filter((el): el is HTMLInputElement | HTMLButtonElement => !!el && el.getClientRects().length > 0);
+    const index = controls.findIndex(control => control === active || (control === activeSwatch && inColors));
+    const direction = event.key === 'ArrowUp' ? -1 : 1;
+    const next = controls[index < 0 ? 0 : (index + direction + controls.length) % controls.length];
+    next?.focus();
+    next?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (inColors && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    event.stopPropagation();
+    const index = SPLIT_COLORS.findIndex(option => option.id === selectedGroupColor);
+    const delta = event.key === 'ArrowLeft' ? -1 : 1;
+    const next = SPLIT_COLORS[(index + delta + SPLIT_COLORS.length) % SPLIT_COLORS.length];
+    selectSplitGroupColor(next.id, true);
+    return;
+  }
+  if (inColors && event.key === 'Enter') {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) $<HTMLFormElement>('#split-group-form').requestSubmit();
+    return;
+  }
+  if (inActions && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    event.stopPropagation();
+    const buttons = Array.from(splitGroupDialog.querySelectorAll<HTMLButtonElement>('.dialog-actions button:not(:disabled)'));
+    const index = buttons.findIndex(button => button === active);
+    const delta = event.key === 'ArrowLeft' ? -1 : 1;
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus();
+  }
+});
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const outside = (event: PointerEvent) => {
+    const rect = splitGroupDialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+  };
+  let pressedOutside = false;
+  splitGroupDialog.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
+  splitGroupDialog.addEventListener('pointerup', event => {
+    if (pressedOutside && outside(event)) splitGroupDialog.close();
+    pressedOutside = false;
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')) button.onclick = () => {
+  const dialog = button.closest('dialog')!;
+  dialog.close();
+  if (dialog !== splitGroupDialog) focusTerminal();
+};
 for (const selector of ['#preferences-dialog', '#workspace-dialog', '#close-dialog']) {
   const dialog = $<HTMLDialogElement>(selector);
   dialog.addEventListener('close', () => {

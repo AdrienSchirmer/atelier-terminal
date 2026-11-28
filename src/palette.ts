@@ -7,6 +7,7 @@ export type PaletteItem = {
   subtitle?: string;
   badge?: string;
   shortcut?: string;
+  accentColor?: string;
   icon: string;
   keywords?: string[];
   action: () => void;
@@ -134,6 +135,14 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
 
     const copy = document.createElement('span');
     copy.className = 'palette-item-copy';
+
+    if (item.accentColor) {
+      const swatch = document.createElement('span');
+      swatch.className = 'palette-item-swatch';
+      swatch.setAttribute('aria-hidden', 'true');
+      swatch.style.setProperty('--swatch-color', item.accentColor);
+      copy.append(swatch);
+    }
 
     const titleEl = document.createElement('span');
     titleEl.className = 'palette-item-title';
