@@ -10,7 +10,7 @@ Use two workspaces and at least one split workspace. Confirm actual focus and vi
 - [ ] Type inside a terminal: arrows reach the shell/CLI, not app navigation.
 - [ ] Click empty toolbar/sidebar space: focus anchors to the active workspace, not plus.
 - [ ] No navigation outline appears until an arrow is pressed; first arrow highlights the anchored terminal.
-- [ ] Down/Right and Up/Left traverse every visible enabled control, including workspaces, New workspace, Preferences, search, Split, New, pane headings, and close buttons; wrapping works.
+- [ ] Down/Right and Up/Left traverse every visible enabled control, including workspaces, New workspace, Preferences, top-bar Command palette search, Split, New, pane headings, pane Find in terminal buttons, unsplit buttons, and close buttons; wrapping works.
 - [ ] Enter on a workspace selects it and focuses its visible terminal. Enter on a pane heading focuses that pane.
 - [ ] Enter on New workspace, Preferences, Split, and New performs the selected action once.
 - [ ] Tab/Shift+Tab work; mouse clicks clear the arrow-navigation highlight.
@@ -23,6 +23,9 @@ Use two workspaces and at least one split workspace. Confirm actual focus and vi
 - [ ] Preferences: Left/Right adjust only the focused slider; Enter activates Done; Escape dismisses.
 - [ ] Cmd+W: Keep open has initial focus; all arrows switch buttons; Enter activates the focused button.
 - [ ] Keep open and Escape preserve the live session; Close terminal ends only the selected session.
+- [ ] Command palette (`Cmd+P` on macOS / `Ctrl+P` on non-macOS, or top-bar search button via click or arrows + Enter): opens from terminal input and app chrome without triggering browser print; pressing `Cmd+P` again, `Escape`, close button, or clicking backdrop dismisses and restores previous focus.
+- [ ] Command palette filtering & actions: Up/Down wrap through results while Left/Right edit query normally; Enter switches to matching open terminals by name, creates new terminals/workspaces/splits, and jumps directly to focused settings in Preferences (`Terminal font size`, `App zoom`, `Keyboard shortcuts`) or toggles sidebar.
+- [ ] In-terminal search (`Cmd+F` / `Ctrl+F` on non-macOS, or each terminal pane's header search button via click or arrows + Enter) remains strictly for searching inside that terminal pane's output and activates the selected pane in splits.
 - [ ] Search input supports ordinary editing, Enter/Shift+Enter navigation, and Escape dismissal.
 - [ ] New workspace: Up/Down cycle Name, Starting folder, Cancel, Create workspace without editing text; wrapping works. Left/Right preserve cursor editing; Enter activates Cancel/Create or submits from a field; Escape cancels. Validation still works.
 - [ ] Dialog controls keep focus within the modal; focus returns to a usable location on dismissal.

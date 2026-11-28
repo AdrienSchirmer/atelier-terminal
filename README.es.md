@@ -31,7 +31,8 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 - Barra superior unificada de macOS con controles nativos de ventana, pestañas de espacios y acciones. Arrastra el espacio vacío superior para mover la ventana.
 - Espacios con nombre y hasta cuatro paneles de shell independientes por espacio.
 - Colores ANSI, Unicode, historial de salida, programas interactivos, redimensionado y Ctrl+C.
-- Búsqueda en la terminal y copiar/pegar nativo.
+- Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, crear terminales e ir directo a ajustes.
+- Búsqueda dentro de la terminal activa (⌘ F / Ctrl+F fuera de macOS, o el botón de búsqueda de cada panel) y copiar/pegar nativo.
 - Barra lateral ocultable y preferencias separadas de tamaño de texto y zoom general, guardadas localmente.
 - Navegación por teclado entre espacios, acciones de la barra lateral, herramientas y controles de paneles.
 - Confirmación antes de cerrar paneles activos y limpieza de las PTY al finalizar sesiones o salir.
@@ -45,7 +46,8 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 | ⌘ W | Cerrar el panel activo, con confirmación si la shell sigue activa |
 | ⌘ 1–9 | Cambiar de terminal según el orden de pestañas |
 | ⌘ B | Ocultar/mostrar la barra lateral |
-| ⌘ F | Buscar en la salida de la terminal |
+| ⌘ P (Ctrl+P fuera de macOS) | Abrir la paleta de comandos global (cambiar de terminal, crear terminales, ir a ajustes) |
+| ⌘ F (Ctrl+F fuera de macOS) | Buscar en la salida de la terminal activa |
 | Enter / Mayús+Enter en búsqueda | Coincidencia siguiente / anterior |
 | ⌘ Delete (Retroceso) | Enviar Ctrl+U a la shell enfocada para borrar la línea de comando (según sus atajos configurados) |
 | ⌘ K | Limpiar el historial de salida |
@@ -58,6 +60,8 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 La navegación por teclado es un requisito fundamental. Al escribir dentro de la terminal, las flechas pertenecen a la shell o al programa activo.
 
 Haz clic en una zona vacía fuera de la entrada para situar la navegación en el espacio activo, o en el panel activo si la barra lateral está oculta. La primera flecha resalta esa terminal; después, Abajo/Derecha avanza y Arriba/Izquierda retrocede entre los controles visibles de forma circular. Enter activa el control enfocado. Enter sobre un espacio lo selecciona y enfoca su shell; sobre la cabecera de un panel enfoca ese panel. Al pulsar un botón con el ratón, la navegación comienza desde ese botón. Los clics eliminan el resaltado de navegación. También se puede utilizar Tab.
+
+En la **paleta de comandos** (⌘ P / Ctrl+P fuera de macOS), escribe para filtrar terminales abiertas por nombre, crear nuevas terminales o divisiones e ir directamente a ajustes específicos (como Terminal font size, App zoom, visibilidad de la barra lateral o Keyboard shortcuts). Arriba/Abajo recorren los resultados de forma circular; Enter ejecuta la opción resaltada; Escape, hacer clic fuera o volver a pulsar ⌘ P cierra la paleta y restaura el foco.
 
 En **New workspace**, Arriba/Abajo recorre Name, Starting folder, Cancel y Create workspace sin cambiar el texto. Izquierda/Derecha permite editarlo normalmente. Enter activa el botón enfocado o envía el formulario desde un campo; Escape cancela.
 
@@ -86,6 +90,7 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 | Ruta | Función |
 | --- | --- |
 | `src/main.ts` | Espacios, terminales, teclado, foco e IPC de Tauri |
+| `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado |
 | `src/style.css` | Interfaz compacta en negro y grises |
 | `src-tauri/src/main.rs` | Sesiones PTY, salida en bytes, entrada, dimensiones y ciclo de vida |
 | `src-tauri/tauri.conf.json` | Ventana, empaquetado y política de seguridad de contenido |

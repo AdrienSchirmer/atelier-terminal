@@ -31,7 +31,8 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 - A unified macOS top bar with native window controls, workspace tabs, and toolbar actions. Drag the empty top-bar space to move the window.
 - Named workspaces and up to four independent shell panes per workspace.
 - ANSI colors, Unicode, scrollback, interactive CLI programs, resizing, and Ctrl+C.
-- Terminal search and native copy/paste.
+- App-wide command palette (⌘ P / Ctrl+P on non-macOS, or the top-bar search button) to switch open terminals by name, create terminals, and jump to settings.
+- In-terminal output search (⌘ F / Ctrl+F on non-macOS, or each terminal pane’s search button) and native copy/paste.
 - A hideable sidebar and separate terminal-text and app zoom preferences, saved locally.
 - Keyboard navigation across workspaces, sidebar actions, toolbar actions, and pane controls.
 - Confirmation before closing live panes and PTY cleanup on session or app exit.
@@ -45,7 +46,8 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 | ⌘ W | Close active pane, with confirmation for a live shell |
 | ⌘ 1–9 | Switch terminal in tab/sidebar order |
 | ⌘ B | Hide/show sidebar |
-| ⌘ F | Search terminal output |
+| ⌘ P (Ctrl+P on non-macOS) | Open app-wide command palette (switch terminals, create terminals, jump to settings) |
+| ⌘ F (Ctrl+F on non-macOS) | Search active terminal output |
 | Enter / Shift+Enter in search | Next / previous match |
 | ⌘ Delete (Backspace) | Send Ctrl+U to the focused shell to clear the command line (exact behavior follows shell bindings) |
 | ⌘ K | Clear terminal scrollback |
@@ -58,6 +60,8 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 Keyboard navigation is a core product requirement. While typing in a terminal, arrow keys belong to the shell or running program.
 
 Click empty space outside the input to anchor navigation at the active workspace, or the active pane when the sidebar is hidden. The first arrow highlights that terminal; subsequent Down/Right presses move to the next control and Up/Left move back, wrapping through the visible controls. Enter activates the focused control. Enter on a workspace selects it and focuses its shell; Enter on a pane heading focuses that pane. Clicking a button starts navigation from that button. Mouse clicks clear the navigation highlight. Tab is also available.
+
+In the **command palette** (⌘ P / Ctrl+P on non-macOS), type to filter open terminals by name, create new terminals or splits, and jump directly to specific settings (such as Terminal font size, App zoom, sidebar visibility, or Keyboard shortcuts). Up/Down move through matches with wrap-around; Enter activates the highlighted result; Escape, clicking outside, or pressing ⌘ P again dismisses the palette and restores focus.
 
 In **New workspace**, Up/Down cycle between Name, Starting folder, Cancel, and Create workspace without changing text. Left/Right edit text normally. Enter activates the focused button or submits from a field; Escape cancels.
 
@@ -86,6 +90,7 @@ Backend tests launch a real login shell, verify input, Unicode, resizing, exit s
 | Path | Purpose |
 | --- | --- |
 | `src/main.ts` | Workspaces, terminal views, keyboard/focus handling, Tauri IPC |
+| `src/palette.ts` | App-wide command palette search, filtering, and keyboard interaction |
 | `src/style.css` | Compact black and grayscale interface |
 | `src-tauri/src/main.rs` | PTY sessions, byte output, input, resizing, lifecycle |
 | `src-tauri/tauri.conf.json` | Window, bundling, content-security policy |

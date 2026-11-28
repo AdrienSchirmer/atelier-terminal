@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
+import { createCommandPalette, type PaletteItem } from './palette';
 
 type SessionInfo = { id: number; shell: string; cwd: string };
 type TerminalEvent = { type: 'output'; data: number[] } | { type: 'exit'; data: number | null } | { type: 'error'; data: string };
@@ -17,6 +18,10 @@ type Pane = {
 type Workspace = { key: string; name: string; cwd: string; panes: Pane[]; activePane: string; element: HTMLElement };
 
 const desktop = isTauri();
+const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const formatShortcut = (key: string) => (isMac ? `⌘ ${key}` : `Ctrl+${key}`);
+const hasPrimaryModifier = (event: KeyboardEvent) =>
+  isMac ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey && !event.metaKey);
 const workspaces: Workspace[] = [];
 let activeWorkspace = '';
 let workspaceCount = 0;
@@ -50,7 +55,7 @@ const icons: Record<string, string> = {
 const icon = (name: string) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
-    <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="find" class="icon-button" title="Find in terminal (⌘ F)" aria-label="Find in terminal">${icon('search')}</button><button id="split" class="toolbar-button" aria-label="Split terminal" title="Split terminal (⌘ D)">${icon('split')}<span>Split</span></button><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button><button id="settings" class="icon-button" title="Preferences (⌘ ,)" aria-label="Preferences">${icon('settings')}</button></div></header>
+    <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="command-palette" class="icon-button" title="Command palette (${formatShortcut('P')})" aria-label="Command palette" aria-haspopup="dialog">${icon('search')}</button><button id="split" class="toolbar-button" aria-label="Split terminal" title="Split terminal (⌘ D)">${icon('split')}<span>Split</span></button><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button><button id="settings" class="icon-button" title="Preferences (⌘ ,)" aria-label="Preferences">${icon('settings')}</button></div></header>
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-label"><span>Terminals</span><button id="add-workspace" class="icon-button" title="New workspace" aria-label="New workspace">${icon('plus')}</button></div>
     <nav id="workspaces" aria-label="Terminals"></nav>
@@ -62,8 +67,20 @@ app.innerHTML = `
     <section id="stage" aria-label="Terminal panes"></section>
   </main>
   <div id="toast" role="status" hidden></div>
+  <dialog id="palette-dialog" closedby="any" aria-labelledby="palette-title">
+    <h1 id="palette-title" class="visually-hidden">Command palette</h1>
+    <div class="palette-header">
+      <span class="palette-search-icon">${icon('search')}</span>
+      <label for="palette-input" class="visually-hidden">Search terminals, actions, and settings</label>
+      <input id="palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="palette-list" placeholder="Search terminals, actions, or settings…" autocomplete="off" spellcheck="false" autofocus/>
+      <button id="palette-close" type="button" class="icon-button" aria-label="Close command palette" title="Close (Esc)">${icon('close')}</button>
+    </div>
+    <div id="palette-list" class="palette-list" role="listbox" aria-label="Command palette results"></div>
+    <span id="palette-status" class="visually-hidden" role="status" aria-live="polite"></span>
+    <div class="palette-footer" aria-hidden="true"><span>↑↓ navigate</span><span>↵ select</span><span>Esc close</span></div>
+  </dialog>
   <dialog id="workspace-dialog"><form id="workspace-form"><h1>New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" placeholder="My project"/><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
-  <dialog id="preferences-dialog"><h1>Preferences</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div class="shortcut-list"><span>New workspace</span><kbd>⌘ T</kbd><span>Split terminal</span><kbd>⌘ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Search output</span><kbd>⌘ F</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Preferences stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
+  <dialog id="preferences-dialog"><h1>Preferences</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div id="preferences-shortcuts" class="shortcut-list"><span>Command palette</span><kbd>${formatShortcut('P')}</kbd><span>New workspace</span><kbd>⌘ T</kbd><span>Split terminal</span><kbd>⌘ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Find in terminal</span><kbd>${formatShortcut('F')}</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Preferences stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
   <dialog id="close-dialog"><h1>Close this terminal?</h1><p>This ends the shell and may interrupt commands running in this pane.</p><div class="dialog-actions"><button data-dismiss>Keep open</button><button id="confirm-close" class="danger">Close terminal</button></div></dialog>
 `;
 
@@ -456,7 +473,7 @@ function addPane(workspace: Workspace, cwd = workspace.cwd) {
   if (workspace.panes.length >= 4) return;
   const element = document.createElement('article');
   element.className = 'pane';
-  element.innerHTML = `<div class="pane-header"><button class="pane-heading" data-enter-pane aria-label="Focus terminal">${icon('terminal')}<span class="shell-name">shell</span><span class="pane-path"></span></button><div class="pane-actions"><button class="icon-button unsplit-pane" aria-label="Unsplit terminal" title="Unsplit terminal">${icon('unsplit')}</button><button class="icon-button close-pane" aria-label="Close terminal" title="Close terminal (⌘ W)">${icon('close')}</button></div></div><div class="terminal-host"></div>`;
+  element.innerHTML = `<div class="pane-header"><button class="pane-heading" data-enter-pane aria-label="Focus terminal">${icon('terminal')}<span class="shell-name">shell</span><span class="pane-path"></span></button><div class="pane-actions"><button class="icon-button find-pane" aria-label="Find in terminal" title="Find in terminal (${formatShortcut('F')})">${icon('search')}</button><button class="icon-button unsplit-pane" aria-label="Unsplit terminal" title="Unsplit terminal">${icon('unsplit')}</button><button class="icon-button close-pane" aria-label="Close terminal" title="Close terminal (⌘ W)">${icon('close')}</button></div></div><div class="terminal-host"></div>`;
   workspace.element.append(element);
   const terminal = new Terminal({
     cursorBlink: true, cursorStyle: 'bar', fontSize, lineHeight: 1.15,
@@ -492,6 +509,12 @@ function addPane(workspace: Workspace, cwd = workspace.cwd) {
     if (workspace.activePane !== pane.key) { workspace.activePane = pane.key; updateChrome(); }
   });
   element.querySelector<HTMLButtonElement>('[data-enter-pane]')!.onclick = () => { workspace.activePane = pane.key; updateChrome(); terminal.focus(); };
+  element.querySelector<HTMLButtonElement>('.find-pane')!.onclick = () => {
+    for (const other of workspace.panes) if (other !== pane) other.search.clearDecorations();
+    workspace.activePane = pane.key;
+    updateChrome();
+    openSearch();
+  };
   element.querySelector<HTMLButtonElement>('.unsplit-pane')!.onclick = () => unsplitTerminal(pane);
   element.querySelector<HTMLButtonElement>('.close-pane')!.onclick = () => requestClose(workspace, pane);
   terminal.onTitleChange(title => {
@@ -539,7 +562,9 @@ function addPane(workspace: Workspace, cwd = workspace.cwd) {
       return false;
     }
     // Let application shortcuts bubble to our document handler.
-    if (event.metaKey && ['t', 'd', 'w', 'f', 'k', 'b', ',', 'r', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(event.key.toLowerCase())) return false;
+    const key = event.key.toLowerCase();
+    if (!event.isComposing && !event.altKey && !event.shiftKey && hasPrimaryModifier(event) && (key === 'p' || key === 'f')) return false;
+    if (event.metaKey && ['t', 'd', 'w', 'f', 'p', 'k', 'b', ',', 'r', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(key)) return false;
     return true;
   });
   fit.fit();
@@ -624,6 +649,199 @@ function openWorkspaceDialog() {
   $<HTMLDialogElement>('#workspace-dialog').showModal();
   $('#workspace-name').focus();
 }
+function openPreferences(target?: 'font-size' | 'app-zoom' | 'shortcuts') {
+  const dialog = $<HTMLDialogElement>('#preferences-dialog');
+  dialog.querySelectorAll('.setting-target').forEach(element => element.classList.remove('setting-target'));
+  if (!dialog.open) dialog.showModal();
+  if (target === 'font-size' || target === 'app-zoom') {
+    const input = $<HTMLInputElement>(`#${target}`);
+    dialog.querySelector<HTMLElement>(`label[for="${target}"]`)?.classList.add('setting-target');
+    input.focus();
+    input.scrollIntoView({ block: 'nearest' });
+  } else if (target === 'shortcuts') {
+    const shortcuts = $('#preferences-shortcuts');
+    shortcuts.classList.add('setting-target');
+    shortcuts.scrollIntoView({ block: 'nearest' });
+    dialog.querySelector<HTMLButtonElement>('[data-dismiss]')?.focus();
+  } else {
+    $<HTMLInputElement>('#font-size').focus();
+  }
+}
+function paletteItems(): PaletteItem[] {
+  normalizeTerminalOrder();
+  const items: PaletteItem[] = [];
+  const allPanes = workspaces.flatMap(workspace => workspace.panes);
+  const currentPane = activePane();
+  const currentWorkspace = current();
+
+  for (const [index, key] of terminalOrder.entries()) {
+    const pane = allPanes.find(item => item.key === key);
+    if (!pane) continue;
+    const owner = workspaces.find(item => item.panes.includes(pane));
+    const isActive = pane.key === currentPane?.key;
+    const subtitleParts: string[] = [];
+    if (owner && owner.panes.length > 1) subtitleParts.push(`Split (${owner.panes.length})`);
+    if (pane.title && pane.title !== 'shell') subtitleParts.push(pane.title);
+    subtitleParts.push(shortPath(pane.cwd));
+    items.push({
+      id: `terminal:${pane.key}`,
+      category: 'Terminals',
+      title: pane.tabName,
+      subtitle: subtitleParts.join(' · '),
+      badge: isActive ? 'Active' : undefined,
+      shortcut: index < 9 ? `⌘ ${index + 1}` : undefined,
+      icon: 'terminal',
+      keywords: ['terminal', 'switch', 'tab', 'pane', 'open', owner?.name ?? '', pane.title, pane.cwd],
+      action: () => selectTerminal(pane.key, true),
+    });
+  }
+
+  items.push(
+    {
+      id: 'action:new-terminal',
+      category: 'Actions',
+      title: 'New terminal',
+      subtitle: `Open in ${shortPath(currentPane?.cwd || '~')}`,
+      shortcut: '⌘ T',
+      icon: 'plus',
+      keywords: ['create', 'terminal', 'new', 'tab', 'shell', 'open', 'workspace'],
+      action: () => createWorkspace(undefined, activePane()?.cwd || '~'),
+    },
+    {
+      id: 'action:new-workspace',
+      category: 'Actions',
+      title: 'New workspace…',
+      subtitle: 'Create a named terminal with a starting folder',
+      icon: 'folder',
+      keywords: ['create', 'new', 'terminal', 'workspace', 'named', 'folder', 'directory', 'project'],
+      action: () => openWorkspaceDialog(),
+    },
+    {
+      id: 'action:split-terminal',
+      category: 'Actions',
+      title: 'Split terminal',
+      subtitle: currentWorkspace && currentWorkspace.panes.length >= 4
+        ? 'Maximum of 4 terminals in this split view'
+        : 'Open a new terminal pane in the current view',
+      shortcut: '⌘ D',
+      icon: 'split',
+      keywords: ['create', 'new', 'terminal', 'split', 'pane', 'side by side'],
+      action: () => {
+        const workspace = current();
+        if (!workspace) return;
+        if (workspace.panes.length >= 4) {
+          toast('A split view supports up to four terminals.');
+          focusTerminal();
+          return;
+        }
+        split();
+      },
+    },
+  );
+
+  if (currentWorkspace && currentWorkspace.panes.length > 1 && currentPane) {
+    items.push({
+      id: 'action:unsplit-terminal',
+      category: 'Actions',
+      title: 'Unsplit terminal',
+      subtitle: `Move ${currentPane.tabName} to its own view`,
+      icon: 'unsplit',
+      keywords: ['separate', 'detach', 'unsplit', 'pane', 'terminal'],
+      action: () => unsplitTerminal(currentPane),
+    });
+  }
+
+  items.push(
+    {
+      id: 'setting:font-size',
+      category: 'Settings',
+      title: 'Terminal font size',
+      subtitle: `${fontSize} px · Preferences`,
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'font', 'text', 'size', 'typography', 'terminal'],
+      action: () => openPreferences('font-size'),
+    },
+    {
+      id: 'setting:app-zoom',
+      category: 'Settings',
+      title: 'App zoom',
+      subtitle: `${Math.round(appZoom * 100)}% · Preferences`,
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'zoom', 'scale', 'interface', 'ui'],
+      action: () => openPreferences('app-zoom'),
+    },
+    {
+      id: 'setting:sidebar',
+      category: 'Settings',
+      title: sidebarHidden ? 'Show sidebar' : 'Hide sidebar',
+      subtitle: sidebarHidden ? 'Sidebar hidden' : 'Sidebar visible',
+      shortcut: '⌘ B',
+      icon: 'sidebar',
+      keywords: ['settings', 'preferences', 'sidebar', 'toggle', 'hide', 'show', 'navigation', 'layout'],
+      action: () => {
+        setSidebarHidden(!sidebarHidden);
+        focusTerminal();
+      },
+    },
+    {
+      id: 'setting:preferences',
+      category: 'Settings',
+      title: 'Preferences',
+      subtitle: 'All settings and keyboard shortcuts',
+      shortcut: '⌘ ,',
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'options', 'config', 'configuration'],
+      action: () => openPreferences(),
+    },
+    {
+      id: 'setting:shortcuts',
+      category: 'Settings',
+      title: 'Keyboard shortcuts',
+      subtitle: 'View shortcuts in Preferences',
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'shortcuts', 'hotkeys', 'keybindings', 'help'],
+      action: () => openPreferences('shortcuts'),
+    },
+    {
+      id: 'setting:reset-font-size',
+      category: 'Settings',
+      title: 'Reset terminal font size',
+      subtitle: 'Restore 12 px default',
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'reset', 'default', 'font', 'size', '12'],
+      action: () => {
+        setFontSize(12);
+        toast('Terminal font size reset to 12 px.');
+        focusTerminal();
+      },
+    },
+    {
+      id: 'setting:reset-app-zoom',
+      category: 'Settings',
+      title: 'Reset app zoom',
+      subtitle: 'Restore 100% default',
+      icon: 'settings',
+      keywords: ['settings', 'preferences', 'reset', 'default', 'zoom', '100'],
+      action: () => {
+        setAppZoom(1);
+        toast('App zoom reset to 100%.');
+        focusTerminal();
+      },
+    },
+  );
+
+  return items;
+}
+const commandPalette = createCommandPalette({
+  dialog: $<HTMLDialogElement>('#palette-dialog'),
+  input: $<HTMLInputElement>('#palette-input'),
+  list: $('#palette-list'),
+  status: $('#palette-status'),
+  closeButton: $<HTMLButtonElement>('#palette-close'),
+  getItems: paletteItems,
+  renderIcon: icon,
+  fallbackFocus: focusTerminal,
+});
 function openSearch() {
   $('#search-bar').hidden = false;
   $('#search-result').textContent = '';
@@ -645,12 +863,20 @@ $('#toggle-sidebar').onclick = () => setSidebarHidden(!sidebarHidden);
 $('#new-workspace').onclick = openWorkspaceDialog;
 $('#new-tab').onclick = () => createWorkspace(undefined, activePane()?.cwd || '~');
 $('#split').onclick = split;
-$('#find').onclick = openSearch;
-$('#settings').onclick = () => $<HTMLDialogElement>('#preferences-dialog').showModal();
+$('#command-palette').onclick = () => {
+  if (!document.querySelector('dialog[open]')) commandPalette.open();
+};
+$('#settings').onclick = () => openPreferences();
 $('#search-prev').onclick = () => find(true);
 $('#search-next').onclick = () => find();
 $('#search-input').oninput = () => find();
-$('#search-input').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); find(event.shiftKey); } };
+$('#search-input').onkeydown = event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (event.isComposing || event.keyCode === 229) return;
+    find(event.shiftKey);
+  }
+};
 $('#search-close').onclick = () => { $('#search-bar').hidden = true; activePane()?.search.clearDecorations(); focusTerminal(); };
 $('#workspace-form').onsubmit = event => {
   event.preventDefault();
@@ -661,6 +887,16 @@ $('#workspace-form').onsubmit = event => {
   createWorkspace(name, cwd);
 };
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')) button.onclick = () => { button.closest('dialog')!.close(); focusTerminal(); };
+for (const selector of ['#preferences-dialog', '#workspace-dialog', '#close-dialog']) {
+  const dialog = $<HTMLDialogElement>(selector);
+  dialog.addEventListener('close', () => {
+    dialog.querySelectorAll('.setting-target').forEach(element => element.classList.remove('setting-target'));
+    if (document.querySelector('dialog[open]')) return;
+    if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('dialog:not([open])')) {
+      focusTerminal();
+    }
+  });
+}
 $('#close-dialog').addEventListener('keydown', event => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -812,15 +1048,30 @@ document.addEventListener('keydown', event => {
   next?.focus();
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }, { capture: true });
+// Capture command palette before xterm or the browser Print dialog handles Cmd+P / Ctrl+P.
+document.addEventListener('keydown', event => {
+  if (event.isComposing || event.altKey || event.shiftKey || !hasPrimaryModifier(event)) return;
+  if (event.key.toLowerCase() !== 'p') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat) return;
+  if (commandPalette.isOpen()) commandPalette.close();
+  else if (!document.querySelector('dialog[open]')) commandPalette.open();
+}, { capture: true });
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape' && !$('#search-bar').hidden) { $('#search-close').click(); return; }
-  if (!event.metaKey) return;
   const key = event.key.toLowerCase();
+  if (!event.isComposing && !event.altKey && !event.shiftKey && hasPrimaryModifier(event) && key === 'f') {
+    event.preventDefault();
+    openSearch();
+    return;
+  }
+  if (!event.metaKey) return;
   const handlers: Record<string, () => void> = {
     t: () => createWorkspace(undefined, activePane()?.cwd || '~'), d: split,
     w: () => { const workspace = current(); const pane = activePane(); if (workspace && pane) requestClose(workspace, pane); },
-    f: openSearch, k: () => activePane()?.terminal.clear(), ',': () => $('#settings').click(),
+    f: openSearch, k: () => activePane()?.terminal.clear(), ',': () => openPreferences(),
     b: () => { if (!event.repeat) setSidebarHidden(!sidebarHidden); },
     r: () => toast('Open a new workspace with ⌘ T for a fresh shell.'),
   };
