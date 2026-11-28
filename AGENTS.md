@@ -15,6 +15,7 @@ Applies to this entire repository. Read this file, both READMEs, and the relevan
 - The first arrow highlights the anchored terminal. Further Down/Right and Up/Left traverse visible, enabled controls in forward/reverse order, wrapping through workspaces, New workspace, Preferences, toolbar actions, and pane controls.
 - Enter activates the focused control exactly once. Enter on a workspace selects it and focuses its shell. Enter on a pane heading focuses that pane.
 - Mouse clicks clear the app navigation highlight. Arrow navigation shows a visible focus indicator. Tab and Shift+Tab must continue to work.
+- New workspace: Up/Down cycle between Name, Starting folder, Cancel, and Create workspace without changing text; Left/Right preserve text editing; Enter activates the focused button or submits from a field; Escape cancels.
 - Preferences: Up/Down move between controls without changing slider values; Left/Right adjust sliders; Enter activates Done; Escape dismisses.
 - Close confirmation: arrows move between buttons; Keep open starts focused; Enter activates; Escape cancels without ending the session.
 - Search and text fields keep normal editing behavior. Respect composition/IME input and modifier combinations. Dialog focus must stay within the dialog.

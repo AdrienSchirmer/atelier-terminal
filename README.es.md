@@ -28,6 +28,7 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 
 ## Funciones
 
+- Barra superior unificada de macOS con controles nativos de ventana, pestañas de espacios y acciones. Arrastra el espacio vacío superior para mover la ventana.
 - Espacios con nombre y hasta cuatro paneles de shell independientes por espacio.
 - Colores ANSI, Unicode, historial de salida, programas interactivos, redimensionado y Ctrl+C.
 - Búsqueda en la terminal y copiar/pegar nativo.
@@ -42,10 +43,11 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 | ⌘ T | Crear un espacio en la carpeta conocida del panel activo |
 | ⌘ D | Dividir el espacio |
 | ⌘ W | Cerrar el panel activo, con confirmación si la shell sigue activa |
-| ⌘ 1–9 | Cambiar de espacio |
+| ⌘ 1–9 | Cambiar de terminal según el orden de pestañas |
 | ⌘ B | Ocultar/mostrar la barra lateral |
 | ⌘ F | Buscar en la salida de la terminal |
 | Enter / Mayús+Enter en búsqueda | Coincidencia siguiente / anterior |
+| ⌘ Delete (Retroceso) | Enviar Ctrl+U a la shell enfocada para borrar la línea de comando (según sus atajos configurados) |
 | ⌘ K | Limpiar el historial de salida |
 | ⌘ + o ⌘ = / ⌘ − | Aumentar / reducir zoom |
 | ⌘ 0 | Restablecer el modo de zoom actual |
@@ -57,13 +59,15 @@ La navegación por teclado es un requisito fundamental. Al escribir dentro de la
 
 Haz clic en una zona vacía fuera de la entrada para situar la navegación en el espacio activo, o en el panel activo si la barra lateral está oculta. La primera flecha resalta esa terminal; después, Abajo/Derecha avanza y Arriba/Izquierda retrocede entre los controles visibles de forma circular. Enter activa el control enfocado. Enter sobre un espacio lo selecciona y enfoca su shell; sobre la cabecera de un panel enfoca ese panel. Al pulsar un botón con el ratón, la navegación comienza desde ese botón. Los clics eliminan el resaltado de navegación. También se puede utilizar Tab.
 
+En **New workspace**, Arriba/Abajo recorre Name, Starting folder, Cancel y Create workspace sin cambiar el texto. Izquierda/Derecha permite editarlo normalmente. Enter activa el botón enfocado o envía el formulario desde un campo; Escape cancela.
+
 En **Preferences**, Arriba/Abajo recorre Font size, App zoom y Done sin modificar valores. Izquierda/Derecha ajusta el deslizador seleccionado. Enter activa Done y Escape cierra el diálogo.
 
 En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal. Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
 
 ### Zoom y barra lateral
 
-Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos los paneles (10–24 px; se restablece a 12 px). Tras hacer clic fuera, cambian el zoom de toda la interfaz (80–160%, en pasos del 10%; se restablece al 100%). Ambos ajustes se guardan por separado y están disponibles en Preferencias. La aplicación utiliza el zoom nativo de la vista web; la vista previa lo aproxima mediante CSS.
+Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos los paneles (10–24 px; se restablece a 12 px). Tras hacer clic fuera, cambian el zoom de toda la interfaz (80–160%, en pasos del 10%; se restablece al 100%). Ambos ajustes se guardan por separado y están disponibles en Preferencias. La aplicación utiliza el zoom nativo de la vista web; la vista previa lo aproxima mediante CSS. La barra superior mantiene una altura y un espacio reservados para los botones nativos de macOS. En ventanas estrechas, las acciones muestran iconos y las pestañas se desplazan para mantener visible la seleccionada.
 
 El botón superior izquierdo o ⌘ B oculta/muestra la barra lateral. La elección se guarda y los paneles visibles se redimensionan para aprovechar el ancho disponible.
 
@@ -91,6 +95,16 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 
 Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier no guarda por separado la salida de terminal. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
 
-La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina las sesiones conectadas. Los procesos desacoplados siguen el comportamiento de la shell. Los paneles tienen tamaños uniformes. No se han implementado estado de agentes, recuento de tokens, paneles de Git, redimensionado por arrastre ni restauración de sesiones.
+La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina las sesiones conectadas. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado estado de agentes, recuento de tokens, paneles de Git, restauración de sesiones.
 
 Los paneles nuevos heredan la carpeta conocida: inicialmente la carpeta de inicio, actualizada si la shell emite OSC 7. Sin OSC 7 se mantiene la carpeta original. No se han medido el consumo de memoria ni el rendimiento con salida sostenida de gran volumen.
+
+### Pestañas y arrastre
+
+Cada pestaña superior representa una shell. Split (⌘ D) crea otra shell con su propia pestaña en la vista dividida. Arrastra las pestañas a izquierda o derecha en la barra superior para ordenarlas. Arrastra una pestaña sobre la mitad izquierda o derecha de otra terminal para mover la sesión a esa vista dividida (hasta cuatro terminales). La barra lateral muestra las mismas terminales que la barra superior e indica cuáles pertenecen a un split. Mover pestañas no reinicia las shells.
+
+La barra lateral y las pestañas muestran las mismas terminales en el mismo orden. Arrastra desde cualquiera para ordenar o dividir; ambas se sincronizan. Mantener pulsada una terminal muestra una etiqueta compacta con icono y nombre que sigue al cursor. Las pestañas superiores aparecen solo cuando la barra lateral está oculta, con los mismos iconos de terminal. No se puede añadir de nuevo una terminal que ya pertenece al split de destino. Escape cancela el arrastre. ⌘ 1–9 sigue el orden compartido de terminales.
+
+Las terminales divididas comparten un grupo con borde en la barra lateral y las pestañas superiores. Dentro del grupo se ordenan individualmente; al arrastrar a la posición de otro grupo se mueve el grupo completo. Arrastrar sobre un panel sigue moviendo solo esa sesión al split. El grupo desaparece cuando queda una sola terminal.
+
+Para separar una terminal, arrástrala desde su grupo hasta **Drop to unsplit** en la barra lateral (o superior si la lateral está oculta). También puedes usar **Unsplit terminal**, junto al botón de cierre del panel, accesible con flechas y Enter. Se conservan la misma shell y su salida, sin reiniciar procesos.

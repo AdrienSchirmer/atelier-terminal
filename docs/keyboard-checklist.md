@@ -4,6 +4,9 @@ Use two workspaces and at least one split workspace. Confirm actual focus and vi
 
 ## Navigation
 
+- [ ] Unified top bar: arrows reach workspace tabs and actions; Enter selects a tab and focuses its terminal. Test with the sidebar visible and hidden.
+- [ ] Native macOS: window controls share the top row without overlapping tabs at 80–160% app zoom; drag empty top-bar space and check minimize/fullscreen/close.
+
 - [ ] Type inside a terminal: arrows reach the shell/CLI, not app navigation.
 - [ ] Click empty toolbar/sidebar space: focus anchors to the active workspace, not plus.
 - [ ] No navigation outline appears until an arrow is pressed; first arrow highlights the anchored terminal.
@@ -21,10 +24,12 @@ Use two workspaces and at least one split workspace. Confirm actual focus and vi
 - [ ] Cmd+W: Keep open has initial focus; all arrows switch buttons; Enter activates the focused button.
 - [ ] Keep open and Escape preserve the live session; Close terminal ends only the selected session.
 - [ ] Search input supports ordinary editing, Enter/Shift+Enter navigation, and Escape dismissal.
-- [ ] New workspace fields support text editing without app arrow interception; validation and submission work.
+- [ ] New workspace: Up/Down cycle Name, Starting folder, Cancel, Create workspace without editing text; wrapping works. Left/Right preserve cursor editing; Enter activates Cancel/Create or submits from a field; Escape cancels. Validation still works.
 - [ ] Dialog controls keep focus within the modal; focus returns to a usable location on dismissal.
 
 ## Shortcuts and shells
+
+- [ ] Cmd+Delete (Backspace) sends Ctrl+U exactly once per keydown to the focused shell; plain Backspace still deletes one character, and text fields retain native editing.
 
 - [ ] Cmd+T, D, W, 1–9, B, F, K, comma work from the documented contexts.
 - [ ] Cmd+plus and Cmd+equals zoom in; Cmd+minus zooms out; Cmd+0 resets.
@@ -33,3 +38,15 @@ Use two workspaces and at least one split workspace. Confirm actual focus and vi
 - [ ] Real interactive CLI: navigation, Unicode output, pasting, resizing, and pane/session closure work.
 
 Record which environment was tested and any checks not performed. Do not present mock-shell checks as native shell verification.
+
+- At 80%, 100%, and 160% app zoom, check the top bar remains 44 macOS points tall with 88 points reserved for native window controls. At 720 px window width, verify toolbar actions remain visible and the active tab scrolls into view when tabs overflow. Check native traffic lights separately in the desktop app.
+
+- Drag the sidebar edge and split dividers with 2, 3, and 4 panes; verify terminal columns/rows refit and shell output remains usable. Check both zoom limits, minimum sizes, releasing outside the pane, double-click reset, and preserving ratios while switching workspaces.
+
+- Split creates one new terminal and one new top tab. Reorder tabs by dragging left/right, then use arrows and Enter to focus the matching terminal. Move a terminal between split views and verify its existing session/output survives, closing affects only that terminal, and divider resizing still works.
+
+- Drag from both the sidebar and top bar: verify matching order and selected terminal, a pointer-following preview on hold, no drop highlight for an existing split member or full split, Escape/cancel cleanup, and no accidental selection after dropping. Verify ⌘ 1–9 matches the shared order after reordering.
+
+- Split members share one group in both navigation surfaces. Check arrow/Enter navigation inside groups, shared shortcut order after dragging a group, and removal of the group wrapper when only one terminal remains.
+
+- Unsplit from 2/3/4 panes using the navigation drop zone and the pane button (arrows/Enter). Check both sidebar modes, unchanged session/output, repaired source layout, independent destination, synchronized order, hidden unsplit button for single panes, and Escape leaving the layout unchanged. Verify live processes in desktop macOS separately from browser preview.
