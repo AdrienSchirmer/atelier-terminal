@@ -1,4 +1,4 @@
-export type PaletteCategory = 'Terminals' | 'Actions' | 'Settings';
+export type PaletteCategory = 'Terminals' | 'Recently closed' | 'Actions' | 'Settings';
 
 export type PaletteItem = {
   id: string;
@@ -31,7 +31,7 @@ export type CommandPaletteController = {
   isOpen: () => boolean;
 };
 
-const CATEGORY_ORDER: PaletteCategory[] = ['Terminals', 'Actions', 'Settings'];
+const CATEGORY_ORDER: PaletteCategory[] = ['Terminals', 'Recently closed', 'Actions', 'Settings'];
 
 function subsequenceScore(text: string, query: string): number {
   let ti = 0;
@@ -232,7 +232,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
         const group = document.createElement('div');
         group.className = 'palette-group';
         group.setAttribute('role', 'group');
-        const labelId = `palette-group-${category.toLowerCase()}`;
+        const labelId = `palette-group-${category.toLowerCase().replace(/\s+/g, '-')}`;
         group.setAttribute('aria-labelledby', labelId);
 
         const label = document.createElement('div');

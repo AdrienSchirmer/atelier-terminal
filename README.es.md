@@ -2,7 +2,7 @@
 
 [English](README.md) · [Español](README.es.md)
 
-Una terminal para macOS minimalista, pensada para usar con el teclado, con interfaz negra, espacios de trabajo, paneles divididos y preferencias locales. Inspirada en la idea de la terminal personal de Midudev; esta implementación es independiente.
+Una terminal para macOS minimalista, pensada para usar con el teclado, con interfaz negra, espacios de trabajo, paneles divididos, colores personalizables y ajustes locales. Inspirada en la idea de la terminal personal de Midudev; esta implementación es independiente.
 
 Rust gestiona las sesiones reales de pseudoterminal (PTY), Tauri proporciona la ventana de escritorio y TypeScript, CSS y xterm.js se encargan de la interfaz y la emulación de terminal.
 
@@ -31,9 +31,10 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 - Barra superior unificada de macOS con controles nativos de ventana, pestañas de espacios y acciones. Arrastra el espacio vacío superior para mover la ventana.
 - Espacios con nombre y hasta cuatro paneles de shell independientes por espacio.
 - Colores ANSI, Unicode, historial de salida, programas interactivos, redimensionado y Ctrl+C.
-- Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, crear terminales e ir directo a ajustes.
+- Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, recuperar terminales cerradas recientemente, crear terminales e ir directo a ajustes.
+- Recuperación de terminales cerradas recientemente durante la sesión actual con ⌘ ⇧ T (Ctrl+Shift+T fuera de macOS), el menú de cerradas recientes de la barra superior, el menú contextual de pestañas o la paleta de comandos: mantiene las sesiones cerradas activas en segundo plano para restaurar exactamente la shell o CLI en ejecución (como agentes de programación, editores o TUIs interactivos), la carpeta actual, la posición de desplazamiento, el historial, el nombre y la posición en la vista dividida sin reiniciar, o restaura la salida previa junto con una shell nueva en su última carpeta si el proceso ya había terminado. Usa **Clear recently closed** (o sal de Atelier) para finalizar las sesiones guardadas.
 - Búsqueda dentro de la terminal activa (⌘ F / Ctrl+F fuera de macOS, o el botón de búsqueda de cada panel) y copiar/pegar nativo.
-- Barra lateral ocultable y preferencias separadas de tamaño de texto y zoom general, guardadas localmente.
+- Barra lateral ocultable, ajustes separados de tamaño de texto y zoom general, y color principal personalizable de la terminal (con superficies, bordes y texto derivados automáticamente), todo guardado localmente.
 - Navegación por teclado entre espacios, acciones de la barra lateral, herramientas y controles de paneles.
 - Confirmación antes de cerrar paneles activos y limpieza de las PTY al finalizar sesiones o salir.
 
@@ -42,8 +43,10 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 | Atajo | Acción |
 | --- | --- |
 | ⌘ T | Crear un espacio en la carpeta conocida del panel activo |
-| ⌘ D | Dividir el espacio |
-| ⌘ W | Cerrar el panel activo, con confirmación si la shell sigue activa |
+| ⌘ ⇧ T (Ctrl+Shift+T fuera de macOS) | Recuperar la última terminal cerrada (retoma su shell/CLI activa en la misma carpeta y punto exacto, o restaura su historial con una shell nueva en su última carpeta si ya terminó) |
+| ⌘ D | Dividir terminal a la derecha (lado a lado) |
+| ⌘ ⇧ D | Dividir terminal debajo (bajo la pestaña activa) |
+| ⌘ W | Cerrar el panel activo, con confirmación si la shell sigue activa (cierra Atelier al cerrar la última terminal abierta) |
 | ⌘ 1–9 | Cambiar de terminal según el orden de pestañas |
 | ⌘ B | Ocultar/mostrar la barra lateral |
 | ⌘ P (Ctrl+P fuera de macOS) | Abrir la paleta de comandos global (cambiar de terminal, crear terminales, ir a ajustes) |
@@ -53,7 +56,7 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 | ⌘ K | Limpiar el historial de salida |
 | ⌘ + o ⌘ = / ⌘ − | Aumentar / reducir zoom |
 | ⌘ 0 | Restablecer el modo de zoom actual |
-| ⌘ , | Abrir Preferencias |
+| ⌘ , | Abrir Settings |
 
 ### Foco y navegación con flechas
 
@@ -61,17 +64,19 @@ La navegación por teclado es un requisito fundamental. Al escribir dentro de la
 
 Haz clic en una zona vacía fuera de la entrada para situar la navegación en el espacio activo, o en el panel activo si la barra lateral está oculta. La primera flecha resalta esa terminal; después, Abajo/Derecha avanza y Arriba/Izquierda retrocede entre los controles visibles de forma circular. Enter activa el control enfocado. Enter sobre un espacio lo selecciona y enfoca su shell; sobre la cabecera de un panel enfoca ese panel. Al pulsar un botón con el ratón, la navegación comienza desde ese botón. Los clics eliminan el resaltado de navegación. También se puede utilizar Tab.
 
-En la **paleta de comandos** (⌘ P / Ctrl+P fuera de macOS), escribe para filtrar terminales abiertas por nombre, crear nuevas terminales o divisiones e ir directamente a ajustes específicos (como Terminal font size, App zoom, visibilidad de la barra lateral o Keyboard shortcuts). Arriba/Abajo recorren los resultados de forma circular; Enter ejecuta la opción resaltada; Escape, hacer clic fuera o volver a pulsar ⌘ P cierra la paleta y restaura el foco.
+En la **paleta de comandos** (⌘ P / Ctrl+P fuera de macOS), escribe para filtrar terminales abiertas por nombre, crear nuevas terminales o divisiones e ir directamente a ajustes específicos (como Terminal font size, App zoom, Main color, visibilidad de la barra lateral o Keyboard shortcuts). Arriba/Abajo recorren los resultados de forma circular; Enter ejecuta la opción resaltada; Escape, hacer clic fuera o volver a pulsar ⌘ P cierra la paleta y restaura el foco.
 
 En **New workspace**, Arriba/Abajo recorre Name, Starting folder, Cancel y Create workspace sin cambiar el texto. Izquierda/Derecha permite editarlo normalmente. Enter activa el botón enfocado o envía el formulario desde un campo; Escape cancela.
 
-En **Preferences**, Arriba/Abajo recorre Font size, App zoom y Done sin modificar valores. Izquierda/Derecha ajusta el deslizador seleccionado. Enter activa Done y Escape cierra el diálogo.
+En **Settings**, Arriba/Abajo recorre Terminal font size, App zoom, la paleta de Main color (y su botón Reset y deslizadores Hue/Color/Tone y campo Hex al desplegarla) y Done sin modificar valores. Izquierda/Derecha ajusta el deslizador seleccionado o edita el texto Hex. Enter activa el botón enfocado (o abre/cierra la paleta); Escape contrae la paleta si el foco está dentro, o cierra el diálogo.
 
-En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal. Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
+En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal (o Close & quit en la última terminal abierta). Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
 
-### Zoom y barra lateral
+### Zoom, colores y barra lateral
 
-Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos los paneles (10–24 px; se restablece a 12 px). Tras hacer clic fuera, cambian el zoom de toda la interfaz (80–160%, en pasos del 10%; se restablece al 100%). Ambos ajustes se guardan por separado y están disponibles en Preferencias. La aplicación utiliza el zoom nativo de la vista web; la vista previa lo aproxima mediante CSS. La barra superior mantiene una altura y un espacio reservados para los botones nativos de macOS. En ventanas estrechas, las acciones muestran iconos y las pestañas se desplazan para mantener visible la seleccionada.
+Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos los paneles (10–24 px; se restablece a 12 px). Tras hacer clic fuera, cambian el zoom de toda la interfaz (80–160%, en pasos del 10%; se restablece al 100%). Ambos ajustes se guardan por separado y están disponibles en **Settings**. La aplicación utiliza el zoom nativo de la vista web; la vista previa lo aproxima mediante CSS. La barra superior mantiene una altura y un espacio reservados para los botones nativos de macOS. En ventanas estrechas, las acciones muestran iconos y las pestañas se desplazan para mantener visible la seleccionada.
+
+En **Settings** (⌘ ,), abre la **Color palette** de **Main color** para elegir cualquier color y tono principal mediante el panel 2D de color/tono, los deslizadores Hue/Color/Tone o el campo Hex. Las superficies, paneles, bordes, textos y colores derivados de la terminal se adaptan automáticamente respetando las diferencias de tono y el contraste legible. Usa **Reset** (o **Reset main color** en la paleta de comandos) para restaurar el tema `#000000` por defecto.
 
 El botón superior izquierdo o ⌘ B oculta/muestra la barra lateral. La elección se guarda y los paneles visibles se redimensionan para aprovechar el ancho disponible.
 
@@ -90,26 +95,31 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 | Ruta | Función |
 | --- | --- |
 | `src/main.ts` | Espacios, terminales, teclado, foco e IPC de Tauri |
+| `src/color.ts` | Conversión de color, contraste y paletas derivadas de tema y splits |
+| `src/color-picker.ts` | Selector reutilizable en línea de paleta de color y tono |
 | `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado |
-| `src/style.css` | Interfaz compacta en negro y grises |
+| `src/transcript.ts` | Serialización en memoria del búfer normal de xterm para recuperar terminales cerradas |
+| `src/style.css` | Interfaz compacta personalizable (negro y grises por defecto) |
 | `src-tauri/src/main.rs` | Sesiones PTY, salida en bytes, entrada, dimensiones y ciclo de vida |
 | `src-tauri/tauri.conf.json` | Ventana, empaquetado y política de seguridad de contenido |
 | `src-tauri/capabilities/` | Permisos de las API de escritorio |
 
 ## Privacidad y límites actuales
 
-Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier no guarda por separado la salida de terminal. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
+Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier conserva el estado de terminales cerradas (sesiones activas en reserva e instantáneas de salida de sesiones terminadas) únicamente en memoria durante la sesión actual (se finalizan y borran con **Clear recently closed**, al superar 15 entradas o al salir) y nunca guarda la salida de terminal en disco. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
 
-La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina las sesiones conectadas. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado estado de agentes, recuento de tokens, paneles de Git, restauración de sesiones.
+La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina todas las sesiones abiertas y en reserva. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado estado de agentes, recuento de tokens, paneles de Git ni restauración tras reiniciar la app.
 
-Los paneles nuevos heredan la carpeta conocida: inicialmente la carpeta de inicio, actualizada si la shell emite OSC 7. Sin OSC 7 se mantiene la carpeta original. No se han medido el consumo de memoria ni el rendimiento con salida sostenida de gran volumen.
+Los paneles nuevos y la recuperación de terminales siguen la carpeta de trabajo activa mediante OSC 7 e inspección de procesos de macOS (`proc_pidinfo` / grupo de procesos en primer plano), por lo que cambiar de carpeta funciona incluso si la shell no emite OSC 7. No se han medido el consumo de memoria ni el rendimiento con salida sostenida de gran volumen.
 
 ### Pestañas y arrastre
 
-Cada pestaña superior representa una shell. Split (⌘ D) crea otra shell con su propia pestaña en la vista dividida. Arrastra las pestañas a izquierda o derecha en la barra superior para ordenarlas. Arrastra una pestaña sobre la mitad izquierda o derecha de otra terminal para mover la sesión a esa vista dividida (hasta cuatro terminales). La barra lateral muestra las mismas terminales que la barra superior e indica cuáles pertenecen a un split. Mover pestañas no reinicia las shells.
+Cada pestaña superior representa una shell. Dividir a la derecha (⌘ D) crea otra shell al lado de la terminal activa, y dividir debajo (⌘ ⇧ D) la crea debajo de ella. Usa el selector de opciones junto a **Split**, haz clic derecho en cualquier pestaña de la barra lateral o superior, o ejecuta **Split terminal right**, **Split terminal below** o **Stack split vertically / Place split side by side** en la paleta de comandos para elegir distribuciones lado a lado o apiladas (hasta cuatro terminales por vista dividida).
 
-La barra lateral y las pestañas muestran las mismas terminales en el mismo orden. Arrastra desde cualquiera para ordenar o dividir; ambas se sincronizan. Mantener pulsada una terminal muestra una etiqueta compacta con icono y nombre que sigue al cursor. Las pestañas superiores aparecen solo cuando la barra lateral está oculta, con los mismos iconos de terminal. No se puede añadir de nuevo una terminal que ya pertenece al split de destino. Escape cancela el arrastre. ⌘ 1–9 sigue el orden compartido de terminales.
+Arrastra las pestañas en la barra lateral o superior para ordenarlas. Arrastra una pestaña —o mantén pulsada y arrastra directamente la barra superior del propio panel de terminal— sobre el borde izquierdo, derecho, superior o inferior de otro panel para colocar su sesión al lado, encima o debajo de esa terminal. También puedes arrastrar la cabecera de un panel o una pestaña del mismo split sobre el borde de otro panel para cambiarla de lado a debajo sin reiniciar su shell. Mover terminales conserva las shells activas y su salida.
 
-Las terminales divididas comparten un grupo con borde en la barra lateral y las pestañas superiores. Dentro del grupo se ordenan individualmente; al arrastrar a la posición de otro grupo se mueve el grupo completo. Arrastrar sobre un panel sigue moviendo solo esa sesión al split. Haz clic en la cabecera de un grupo (o llega a ella con las flechas y pulsa Enter, o usa **Edit split group…** en la paleta de comandos) para renombrarlo o elegir un color de acento para su borde, cabecera y paneles divididos. Deja el nombre vacío para restaurar **Split**, o elige **Default** para volver a escala de grises. El grupo desaparece cuando queda una sola terminal.
+La barra lateral y las pestañas muestran las mismas terminales en el mismo orden. Arrastra desde cualquiera de ellas o desde la cabecera del panel para ordenar, reorganizar divisiones o separar; ambas listas se sincronizan. Mantener pulsada una terminal muestra una etiqueta compacta con icono, nombre e indicador de dirección al pasar sobre un borde. Las pestañas superiores aparecen solo cuando la barra lateral está oculta, con los mismos iconos de terminal. Escape cancela el arrastre. ⌘ 1–9 sigue el orden compartido de terminales.
 
-Para separar una terminal, arrástrala desde su grupo hasta **Drop to unsplit** en la barra lateral (o superior si la lateral está oculta). También puedes usar **Unsplit terminal**, junto al botón de cierre del panel, accesible con flechas y Enter. Se conservan la misma shell y su salida, sin reiniciar procesos.
+Las terminales divididas comparten un grupo con borde en la barra lateral y las pestañas superiores. Dentro del grupo se ordenan individualmente; al arrastrar a la posición de otro grupo se mueve el grupo completo. Arrastrar sobre un panel mueve esa sesión al borde elegido del split. Haz clic en la cabecera de un grupo (o llega a ella con las flechas y pulsa Enter, o usa **Edit split group…** en la paleta de comandos) para renombrarlo, elegir un acento predefinido o abrir **Custom color palette** para seleccionar cualquier color y tono para su borde, cabecera y paneles divididos, o cambiar su distribución principal entre **Side by side** y **Stacked**. Deja el nombre vacío para restaurar **Split**, o elige **Default** para volver a los tonos neutros del tema. El grupo desaparece cuando queda una sola terminal.
+
+Para separar una terminal, arrástrala desde su grupo en la barra lateral, la barra superior o la cabecera del propio panel hasta **Drop to unsplit** en la barra lateral (o superior si la lateral está oculta). También puedes usar **Unsplit terminal**, junto al botón de cierre del panel (accesible con flechas y Enter) o en el menú contextual de la pestaña. Se conservan la misma shell y su salida, sin reiniciar procesos.
