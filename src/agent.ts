@@ -98,15 +98,19 @@ export function renderAgentStatusIndicator(state: AgentActivityState): string {
 }
 
 const THINKING_SILENCE_MS = 2400;
+// Longer fallback while the agent's title shows a spinner, in case the title stops updating.
+const TITLE_THINKING_SILENCE_MS = 8000;
 const COMPLETION_DEBOUNCE_MS = 350;
-const RESPONDED_FRESH_MS = 120_000;
-const VIEWED_GRACE_MS = 1500;
 const UNFOCUSED_ACTIVE_ASIDE_MS = 45_000;
 const FOCUSED_ACTIVE_ASIDE_MS = 180_000;
 const CANCEL_WINDOW_MS = 2200;
 const MISSING_PROCESS_GRACE = 2;
 const CPU_KEEPALIVE_THRESHOLD_NS = 100_000_000; // 100ms CPU delta
 const CPU_START_THRESHOLD_NS = 200_000_000; // 200ms CPU delta
+// Output arriving this soon after a keystroke is treated as the agent redrawing its prompt box.
+const TYPING_ECHO_MS = 400;
+// Window after Enter in which agent output or CPU use may start the thinking state.
+const SUBMIT_WINDOW_MS = 20_000;
 
 const OSC_PATTERN = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const DCS_PATTERN = /\x1b[P_^][^\x1b]*\x1b\\/g;
@@ -114,11 +118,12 @@ const CSI_PATTERN = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ESC2_PATTERN = /\x1b[@-Z\\-_]/g;
 const CTRL_PATTERN = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
-const BRAILLE_SPINNER_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒⣾⣽⣻⢿⡿⣟⣯⣷]/;
-const TITLE_SPINNER_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒⣾⣽⣻⢿⡿⣟⣯⣷⠁⠂⠄⡀⢀⠠⠐⠈✦]/;
-const TITLE_WORKING_WORD_RE = /\b(?:thinking|working|generating|streaming|running)\b/i;
-const OUTPUT_THINKING_RE =
-  /\b(?:thinking|working|generating|searching|reading|editing|running|planning|analyzing)\b[^\n]{0,40}(?:\.{3}|…|\(\d+s|\besc\s+to\s+interrupt\b)|\besc\s+to\s+(?:interrupt|cancel)\b|\bctrl\+c\s+to\s+cancel\b/i;
+const BRAILLE_SPINNER_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]/;
+// Claude Code prefixes its title with a braille spinner while working (✳ when idle);
+// Gemini/agy uses ✦ while working (◇ when ready, ✋ when it needs action).
+const TITLE_WORKING_PREFIX_RE = /^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒⣾⣽⣻⢿⡿⣟⣯⣷⠁⠂⠄⡀⢀⠠⠐⠈✦]/;
+// The interrupt hints Claude Code, Codex and Gemini print only while a turn is running.
+const OUTPUT_WORKING_RE = /\besc\s+to\s+(?:interrupt|cancel)\b|\bctrl\+c\s+to\s+(?:cancel|interrupt)\b/i;
 
 function stripAnsi(raw: string): string {
   return raw
@@ -178,6 +183,7 @@ export type AgentTracker = {
   onTerminalOutput: (bytes: Uint8Array, isFocused: boolean, now?: number) => boolean;
   onUserInput: (data: string, now?: number) => boolean;
   onFocusChange: (focused: boolean, now?: number) => boolean;
+  onEngage: (now?: number) => boolean;
   onSessionEnded: () => boolean;
   tick: (isFocused: boolean, now?: number) => boolean;
   snapshot: () => AgentSnapshot;
@@ -193,7 +199,6 @@ export function createAgentTracker(): AgentTracker {
   let detectedAt = 0;
 
   let lastCpuNs: number | undefined;
-  let lastKeystrokeAt = 0;
   let lastNonSubmitKeystrokeAt = 0;
   let lastSubmitAt = 0;
   let lastCancelAt = 0;
@@ -203,13 +208,8 @@ export function createAgentTracker(): AgentTracker {
   let completionSignalAt = 0;
   let titleWasWorking = false;
 
-  let respondedAt = 0;
-  let seenRespondedAt = 0;
   let lastActivityAt = 0;
   let unfocusedSince = 0;
-
-  let autonomousChunkCount = 0;
-  let lastAutonomousChunkAt = 0;
 
   function activeAgent(): AgentKind | undefined {
     return processAgent ?? titleAgent;
@@ -223,12 +223,8 @@ export function createAgentTracker(): AgentTracker {
     thinkingStartedAt = 0;
     completionSignalAt = 0;
     titleWasWorking = false;
-    respondedAt = 0;
-    seenRespondedAt = 0;
     lastActivityAt = now;
     unfocusedSince = isFocused ? 0 : now;
-    autonomousChunkCount = 0;
-    lastAutonomousChunkAt = 0;
   }
 
   function clearAgent(): boolean {
@@ -236,54 +232,39 @@ export function createAgentTracker(): AgentTracker {
     processAgent = undefined;
     titleAgent = undefined;
     missingProcessCount = 0;
-    state = 'active';
-    detectedAt = 0;
-    lastCpuNs = undefined;
-    lastThinkingSignalAt = 0;
-    thinkingStartedAt = 0;
-    completionSignalAt = 0;
-    titleWasWorking = false;
-    respondedAt = 0;
-    seenRespondedAt = 0;
-    lastActivityAt = 0;
-    unfocusedSince = 0;
-    autonomousChunkCount = 0;
-    lastAutonomousChunkAt = 0;
+    resetActivityState(0, true);
     return had;
   }
 
-  function enterThinking(now: number): boolean {
-    const changed = state !== 'thinking';
-    if (changed) {
+  function enterThinking(now: number) {
+    if (state !== 'thinking') {
       state = 'thinking';
       thinkingStartedAt = now;
-      respondedAt = 0;
-      seenRespondedAt = 0;
     }
     lastThinkingSignalAt = now;
     lastActivityAt = now;
     completionSignalAt = 0;
-    return changed;
   }
 
-  function enterResponded(now: number, isFocused: boolean): boolean {
-    const changed = state !== 'responded';
+  // Green stays until the user engages with the pane (focuses, clicks or types in it).
+  function enterResponded(now: number) {
     state = 'responded';
-    respondedAt = now;
-    seenRespondedAt = isFocused ? now : 0;
     lastActivityAt = now;
     completionSignalAt = 0;
-    autonomousChunkCount = 0;
-    return changed;
   }
 
-  function enterAside(now: number): boolean {
-    const changed = state !== 'aside';
+  function enterAside(now: number) {
     state = 'aside';
-    seenRespondedAt = 0;
     completionSignalAt = 0;
     lastActivityAt = now;
-    return changed;
+  }
+
+  function acknowledge(now: number): boolean {
+    if (state !== 'responded' && state !== 'aside') return false;
+    state = 'active';
+    lastActivityAt = now;
+    unfocusedSince = 0;
+    return true;
   }
 
   function onProcessState(
@@ -312,7 +293,7 @@ export function createAgentTracker(): AgentTracker {
           } else if (
             state !== 'thinking' &&
             lastSubmitAt > detectedAt &&
-            now - lastSubmitAt < 20_000 &&
+            now - lastSubmitAt < SUBMIT_WINDOW_MS &&
             delta >= CPU_START_THRESHOLD_NS
           ) {
             enterThinking(now);
@@ -364,86 +345,49 @@ export function createAgentTracker(): AgentTracker {
     if (title.includes('✋')) {
       titleWasWorking = false;
       enterAside(now);
-      return prevAgent !== activeAgent() || prevState !== state;
-    }
-
-    if (TITLE_SPINNER_RE.test(title) || TITLE_WORKING_WORD_RE.test(title)) {
+    } else if (TITLE_WORKING_PREFIX_RE.test(title)) {
       titleWasWorking = true;
       enterThinking(now);
-      return prevAgent !== activeAgent() || prevState !== state;
-    }
-
-    if (titleWasWorking && (title.includes('◇') || title.includes('✳') || !TITLE_SPINNER_RE.test(title))) {
+    } else if (titleWasWorking) {
+      // The title spinner stopped: the agent finished its turn.
       titleWasWorking = false;
-      if (state === 'thinking') {
-        completionSignalAt = now;
-      }
+      if (state === 'thinking') completionSignalAt = now;
     }
 
     return prevAgent !== activeAgent() || prevState !== state;
   }
 
-  function onTerminalOutput(bytes: Uint8Array, isFocused: boolean, now = Date.now()): boolean {
+  function onTerminalOutput(bytes: Uint8Array, _isFocused: boolean, now = Date.now()): boolean {
     if (!activeAgent()) return false;
     const raw = decoder.decode(bytes, { stream: true });
     if (!raw) return false;
 
     const prevState = state;
-    const completionCtrl = hasCompletionControlSequence(raw);
     const sample = raw.length > 4096 ? raw.slice(-4096) : raw;
-    const visible = stripAnsi(sample).trim();
-
-    if (completionCtrl && state === 'thinking') {
-      completionSignalAt = now;
-      return prevState !== state;
-    }
-
-    if (!visible) return false;
-
-    const hasSpinner = BRAILLE_SPINNER_RE.test(visible) || OUTPUT_THINKING_RE.test(visible);
-    const recentlyTyped = lastNonSubmitKeystrokeAt > 0 && now - lastNonSubmitKeystrokeAt < 340;
-    const recentlySubmitted = lastSubmitAt > detectedAt && now - lastSubmitAt < 30_000;
-    const bootGrace = detectedAt > 0 && now - detectedAt < 1800 && !recentlySubmitted;
-
-    if (hasSpinner) {
-      enterThinking(now);
-      return prevState !== state;
-    }
-
-    // Ignore immediate character echo while the user is actively typing a prompt.
-    if (recentlyTyped && visible.length < 28) {
-      return false;
-    }
-
-    // Ignore initial startup banner unless user explicitly submitted a prompt to the agent.
-    if (bootGrace) {
-      return false;
-    }
 
     if (state === 'thinking') {
-      lastThinkingSignalAt = now;
-      lastActivityAt = now;
-      completionSignalAt = 0;
+      if (hasCompletionControlSequence(raw)) {
+        completionSignalAt = now;
+      } else if (stripAnsi(sample).trim()) {
+        lastThinkingSignalAt = now;
+        lastActivityAt = now;
+        completionSignalAt = 0;
+      }
+      return prevState !== state;
+    }
+
+    // While the user is typing, the agent redraws its prompt box on every key: never a sign of work.
+    if (lastNonSubmitKeystrokeAt > 0 && now - lastNonSubmitKeystrokeAt < TYPING_ECHO_MS) {
       return false;
     }
 
-    // Autonomous multi-chunk output (or substantial single burst after Enter) indicates active generation.
-    if (lastAutonomousChunkAt === 0 || now - lastAutonomousChunkAt > 2000) {
-      autonomousChunkCount = 1;
-    } else if (now - lastAutonomousChunkAt >= 90) {
-      autonomousChunkCount++;
-    }
-    lastAutonomousChunkAt = now;
+    const visible = stripAnsi(sample);
+    if (!visible.trim()) return false;
 
-    if (recentlySubmitted && (visible.length >= 24 || autonomousChunkCount >= 2)) {
+    const recentlySubmitted = lastSubmitAt > detectedAt && now - lastSubmitAt < SUBMIT_WINDOW_MS;
+    // A working hint, or a spinner frame shortly after the user sent a prompt.
+    if (OUTPUT_WORKING_RE.test(visible) || (recentlySubmitted && BRAILLE_SPINNER_RE.test(visible))) {
       enterThinking(now);
-    } else if (
-      (lastKeystrokeAt === 0 || now - lastKeystrokeAt > 550) &&
-      (visible.length >= 64 || autonomousChunkCount >= 3)
-    ) {
-      enterThinking(now);
-    } else if (completionCtrl && recentlySubmitted) {
-      enterResponded(now, isFocused);
     }
 
     return prevState !== state;
@@ -452,11 +396,9 @@ export function createAgentTracker(): AgentTracker {
   function onUserInput(data: string, now = Date.now()): boolean {
     if (isProtocolNoise(data)) return false;
 
-    const prevState = state;
     const isSubmit = data.includes('\r') || data.includes('\n');
     const isCancel = data === '\x03' || data === '\x1b';
 
-    lastKeystrokeAt = now;
     lastActivityAt = now;
     unfocusedSince = 0;
 
@@ -467,42 +409,25 @@ export function createAgentTracker(): AgentTracker {
 
     if (isSubmit) {
       lastSubmitAt = now;
-      autonomousChunkCount = 0;
-      lastAutonomousChunkAt = 0;
-      if (state === 'responded' || state === 'aside') {
-        state = 'active';
-        seenRespondedAt = 0;
-        respondedAt = 0;
-      }
-      return prevState !== state;
+    } else {
+      lastNonSubmitKeystrokeAt = now;
     }
-
-    lastNonSubmitKeystrokeAt = now;
-    if ((state === 'responded' || state === 'aside') && !isCancel) {
-      state = 'active';
-      seenRespondedAt = 0;
-      respondedAt = 0;
-    }
-    return prevState !== state;
+    return acknowledge(now);
   }
 
   function onFocusChange(focused: boolean, now = Date.now()): boolean {
     if (!activeAgent()) return false;
-    const prevState = state;
-    if (focused) {
-      unfocusedSince = 0;
-      if (state === 'responded' && seenRespondedAt === 0) {
-        seenRespondedAt = now;
-      }
-    } else {
+    if (!focused) {
       unfocusedSince = now;
-      if (state === 'responded' && seenRespondedAt > 0 && now - seenRespondedAt >= VIEWED_GRACE_MS) {
-        enterAside(now);
-      } else {
-        seenRespondedAt = 0;
-      }
+      return false;
     }
-    return prevState !== state;
+    unfocusedSince = 0;
+    return acknowledge(now);
+  }
+
+  function onEngage(now = Date.now()): boolean {
+    if (!activeAgent()) return false;
+    return acknowledge(now);
   }
 
   function onSessionEnded(): boolean {
@@ -517,25 +442,21 @@ export function createAgentTracker(): AgentTracker {
       const silentFor = now - Math.max(lastThinkingSignalAt, thinkingStartedAt);
       const completedViaSignal =
         completionSignalAt > 0 && now - completionSignalAt >= COMPLETION_DEBOUNCE_MS;
-      if (completedViaSignal || silentFor >= THINKING_SILENCE_MS) {
+      // Title spinner frames keep the turn alive; silence is only a fallback.
+      const silenceLimit = titleWasWorking ? TITLE_THINKING_SILENCE_MS : THINKING_SILENCE_MS;
+      if (completedViaSignal || silentFor >= silenceLimit) {
         const wasCancelled =
           lastCancelAt > 0 &&
           lastCancelAt >= thinkingStartedAt &&
           now - lastCancelAt <= CANCEL_WINDOW_MS + THINKING_SILENCE_MS;
+        titleWasWorking = false;
         if (wasCancelled) {
           state = 'active';
           lastActivityAt = now;
           completionSignalAt = 0;
         } else {
-          enterResponded(now, isFocused);
+          enterResponded(now);
         }
-      }
-    } else if (state === 'responded') {
-      if (isFocused && seenRespondedAt === 0) {
-        seenRespondedAt = now;
-      }
-      if (respondedAt > 0 && now - respondedAt >= RESPONDED_FRESH_MS) {
-        enterAside(now);
       }
     } else if (state === 'active') {
       if (!isFocused) {
@@ -565,6 +486,7 @@ export function createAgentTracker(): AgentTracker {
     onTerminalOutput,
     onUserInput,
     onFocusChange,
+    onEngage,
     onSessionEnded,
     tick,
     snapshot,

@@ -86,9 +86,9 @@ Use the top-left sidebar button or ⌘ B to hide/show the sidebar. This choice i
 
 When **Agent status** is enabled in **Settings** (⌘ ,) or toggled from the command palette (⌘ P), Atelier inspects each terminal’s process tree (and terminal title metadata for remote sessions) to detect `agy` / `gemini` (Gemini), `claude` (Claude), and `codex` (Codex). The terminal icon in the sidebar, top tabs, pane header, drag preview, and command palette switches to that agent’s icon, paired with a live activity indicator:
 
-- **Thinking** (animated spinner): the agent is actively thinking, streaming output, or running tools.
-- **Just responded** (green): the agent recently finished responding and is ready.
-- **Left aside** (orange): the agent terminal has been viewed and switched away from without a new prompt, left waiting for action, or left unattended past the freshness window.
+- **Thinking** (animated spinner): the agent is working on a prompt (its title spinner or interrupt hint is showing). Typing in the agent's prompt never starts it.
+- **Just responded** (green): the agent finished its turn. It stays green until you click, focus, or type in that terminal.
+- **Left aside** (orange): the agent is waiting for action, or its terminal has been left idle without a new prompt.
 
 Disabling **Agent status** restores the standard terminal icon everywhere and turns off background agent status polling.
 
@@ -129,7 +129,7 @@ New panes and closed-terminal recovery track each session’s live working folde
 
 Each top tab represents one shell. Split right (⌘ D) creates a new shell beside the active terminal, and Split below (⌘ ⇧ D) creates a new shell underneath it. Use the Split options chevron beside **Split**, right-click any tab in the sidebar, top bar, or terminal pane header bar (for **Rename terminal…**, split actions, recovery, and close), or run **Rename terminal…**, **Split terminal right**, **Split terminal below**, or **Stack split vertically / Place split side by side** in the command palette to manage terminals and side-by-side or stacked layouts (up to four terminals per split).
 
-Drag tabs across the sidebar or top bar to reorder them. Drag a tab—or hold and drag directly from a terminal pane’s header bar—over the left, right, top, or bottom edge of another terminal pane to place its running session beside, above, or underneath that terminal. You can also drag a pane header or tab within the same split onto another pane’s edge to reposition it side-by-side or underneath without restarting its shell. Moving terminals preserves live shells and output.
+Drag tabs across the sidebar or top bar to reorder them. Drag a tab—or hold and drag directly from a terminal pane’s header bar—over the left, right, top, or bottom edge of another terminal pane to place its running session beside, above, or underneath that terminal. You can also drag a pane header or tab within the same split onto another pane’s edge to reposition it side-by-side or underneath without restarting its shell. Moving terminals preserves live shells and output. While dragging, a highlight shows the exact area the terminal will occupy after the drop; positions that would leave the layout unchanged (such as the right half of the left pane when the dragged terminal is already on the right) are not offered. In splits with three or more terminals, dropping right at the outer edge of the split view places the terminal along that whole edge.
 
 The sidebar and top tabs list the same terminals in the same order. Drag from either surface or from a pane header to reorder, rearrange splits, or unsplit; both lists stay synchronized. Holding a terminal briefly shows a compact icon-and-name label (plus the target direction while hovering a drop zone) that follows the pointer. Top tabs appear only while the sidebar is hidden, using the same terminal icons. Escape cancels dragging. ⌘ 1–9 follows the shared terminal order.
 

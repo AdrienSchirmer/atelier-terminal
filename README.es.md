@@ -86,9 +86,9 @@ El botón superior izquierdo o ⌘ B oculta/muestra la barra lateral. La elecci�
 
 Cuando **Agent status** está activado en **Settings** (⌘ ,) o se alterna desde la paleta de comandos (⌘ P), Atelier inspecciona el árbol de procesos de cada terminal (y los metadatos de título en sesiones remotas) para detectar `agy` / `gemini` (Gemini), `claude` (Claude) y `codex` (Codex). El icono de la terminal en la barra lateral, las pestañas superiores, la cabecera del panel, la vista previa de arrastre y la paleta de comandos cambia al icono del agente junto con un indicador de actividad en vivo:
 
-- **Thinking** (ruedecita animada): el agente está pensando, generando respuesta o ejecutando herramientas.
-- **Just responded** (verde): el agente acaba de responder y está listo.
-- **Left aside** (naranja): la terminal del agente se ha consultado y dejado apartada sin enviar otro prompt, está esperando una acción o lleva tiempo sin atención.
+- **Thinking** (ruedecita animada): el agente está trabajando en un prompt (muestra su indicador de actividad en el título o el aviso para interrumpir). Escribir en el prompt del agente nunca lo activa.
+- **Just responded** (verde): el agente terminó su turno. Sigue en verde hasta que haces clic, enfocas o escribes en esa terminal.
+- **Left aside** (naranja): el agente está esperando una acción o su terminal lleva tiempo inactiva sin un nuevo prompt.
 
 Desactivar **Agent status** restaura el icono estándar de terminal en toda la interfaz y detiene el sondeo de estado de agentes en segundo plano.
 
@@ -129,7 +129,7 @@ Los paneles nuevos y la recuperación de terminales siguen la carpeta de trabajo
 
 Cada pestaña superior representa una shell. Dividir a la derecha (⌘ D) crea otra shell al lado de la terminal activa, y dividir debajo (⌘ ⇧ D) la crea debajo de ella. Usa el selector de opciones junto a **Split**, haz clic derecho en cualquier pestaña de la barra lateral, la barra superior o la cabecera del panel de terminal (para **Rename terminal…**, opciones de división, recuperación y cierre), o ejecuta **Rename terminal…**, **Split terminal right**, **Split terminal below** o **Stack split vertically / Place split side by side** en la paleta de comandos para gestionar terminales y distribuciones lado a lado o apiladas (hasta cuatro terminales por vista dividida).
 
-Arrastra las pestañas en la barra lateral o superior para ordenarlas. Arrastra una pestaña —o mantén pulsada y arrastra directamente la barra superior del propio panel de terminal— sobre el borde izquierdo, derecho, superior o inferior de otro panel para colocar su sesión al lado, encima o debajo de esa terminal. También puedes arrastrar la cabecera de un panel o una pestaña del mismo split sobre el borde de otro panel para cambiarla de lado a debajo sin reiniciar su shell. Mover terminales conserva las shells activas y su salida.
+Arrastra las pestañas en la barra lateral o superior para ordenarlas. Arrastra una pestaña —o mantén pulsada y arrastra directamente la barra superior del propio panel de terminal— sobre el borde izquierdo, derecho, superior o inferior de otro panel para colocar su sesión al lado, encima o debajo de esa terminal. También puedes arrastrar la cabecera de un panel o una pestaña del mismo split sobre el borde de otro panel para cambiarla de lado a debajo sin reiniciar su shell. Mover terminales conserva las shells activas y su salida. Durante el arrastre, un resaltado muestra el área exacta que ocupará la terminal al soltarla; no se ofrecen posiciones que dejarían la distribución igual (por ejemplo, la mitad derecha del panel izquierdo cuando la terminal arrastrada ya está a la derecha). En splits con tres o más terminales, soltar justo en el borde exterior de la vista coloca la terminal a lo largo de todo ese borde.
 
 La barra lateral y las pestañas muestran las mismas terminales en el mismo orden. Arrastra desde cualquiera de ellas o desde la cabecera del panel para ordenar, reorganizar divisiones o separar; ambas listas se sincronizan. Mantener pulsada una terminal muestra una etiqueta compacta con icono, nombre e indicador de dirección al pasar sobre un borde. Las pestañas superiores aparecen solo cuando la barra lateral está oculta, con los mismos iconos de terminal. Escape cancela el arrastre. ⌘ 1–9 sigue el orden compartido de terminales.
 
