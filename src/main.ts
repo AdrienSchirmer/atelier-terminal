@@ -23,15 +23,33 @@ import {
 } from './color';
 import { createColorPalette } from './color-picker';
 import { formatRecoveredTranscript, serializeTerminalTranscript } from './transcript';
+import {
+  AGENT_META,
+  AGENT_STATE_LABELS,
+  createAgentTracker,
+  isAgentIconKey,
+  renderAgentIcon,
+  renderAgentStatusIndicator,
+  type AgentActivityState,
+  type AgentKind,
+  type AgentTracker,
+} from './agent';
 
 type SessionInfo = { id: number; shell: string; cwd: string };
-type SessionState = { cwd: string | null; foregroundProcess: string | null };
+type SessionState = {
+  cwd: string | null;
+  foregroundProcess: string | null;
+  agent: AgentKind | null;
+  agentCpuNs: number | null;
+};
 type TerminalEvent = { type: 'output'; data: number[] } | { type: 'exit'; data: number | null } | { type: 'error'; data: string };
 type Pane = {
   key: string; tabName: string; rehome: (owner: Workspace) => void; terminal: Terminal; fit: FitAddon; search: SearchAddon;
   element: HTMLElement; observer: ResizeObserver; info?: SessionInfo;
   status: 'starting' | 'running' | 'ended' | 'error' | 'preview';
   title: string; cwd: string; foregroundProcess?: string;
+  agent?: AgentKind; agentState: AgentActivityState; agentTracker: AgentTracker;
+  renderedAgentSig?: string;
   sawOsc7?: boolean; lastOsc7At?: number; lastKernelCwd?: string;
   stateTimer?: ReturnType<typeof setTimeout>; lastStateRefreshAt?: number;
   disposed: boolean; parked: boolean; ready: Promise<void>;
@@ -56,6 +74,7 @@ type ClosedTerminal = {
   cwd: string;
   title: string;
   foregroundProcess?: string;
+  agent?: AgentKind;
   closedAt: number;
   workspaceKey: string;
   wasSplit: boolean;
@@ -83,7 +102,6 @@ const MAX_CLOSED_TERMINALS = 15;
 let recentMenuVersion = 0;
 let renderedRecentMenuVersion = -1;
 let activeWorkspace = '';
-let workspaceCount = 0;
 let terminalCount = 0;
 const terminalOrder: string[] = [];
 let draggingTerminal = false;
@@ -92,7 +110,10 @@ const FONT_SIZE_KEY = 'atelier.fontSize.v2';
 const APP_ZOOM_KEY = 'atelier.appZoom';
 const SIDEBAR_HIDDEN_KEY = 'atelier.sidebarHidden';
 const THEME_COLOR_KEY = 'atelier.themeColor';
+const AGENT_INDICATORS_KEY = 'atelier.agentIndicators';
 let sidebarHidden = localStorage.getItem(SIDEBAR_HIDDEN_KEY) === 'true';
+let agentIndicatorsEnabled = localStorage.getItem(AGENT_INDICATORS_KEY) !== 'false';
+let lastFocusedPaneKey = '';
 let appZoom = Math.min(1.6, Math.max(0.8, Number(localStorage.getItem(APP_ZOOM_KEY)) || 1));
 let appliedAppZoom = 1;
 let zoomUpdates = Promise.resolve();
@@ -122,7 +143,10 @@ const icons: Record<string, string> = {
   check: '<path d="m5 12 5 5L20 7"/>',
   restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
 };
-const icon = (name: string) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+const icon = (name: string) =>
+  isAgentIconKey(name)
+    ? renderAgentIcon(name)
+    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
     <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="command-palette" class="icon-button" title="Command palette (${formatShortcut('P')})" aria-label="Command palette" aria-haspopup="dialog">${icon('search')}</button><div class="split-control"><button id="split" class="toolbar-button" aria-label="Split terminal right" title="Split right (⌘ D)">${icon('split')}<span>Split</span></button><button id="split-menu-button" class="icon-button split-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Split options" title="Split options (side or below)" commandfor="split-menu" command="toggle-popover">${icon('chevronDown')}</button><div id="split-menu" class="popup-menu" popover="auto"><div focusgroup="menu nomemory" aria-labelledby="split-menu-button"><button id="menu-split-right" type="button" data-menu-action="split-right">${icon('splitRight')}<span>Split right</span><span class="hint" aria-hidden="true">⌘ D</span></button><button id="menu-split-below" type="button" data-menu-action="split-below">${icon('splitDown')}<span>Split below</span><span class="hint" aria-hidden="true">⌘ ⇧ D</span></button><hr id="menu-split-separator" hidden/><button id="menu-split-flip" type="button" data-menu-action="split-flip" hidden>${icon('splitDown')}<span class="menu-item-label">Stack vertically</span></button></div></div></div><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button><div class="recent-control"><button id="recent-menu-button" class="icon-button recent-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Recently closed terminals" title="No recently closed terminals (${formatShiftShortcut('T')})" commandfor="recent-menu" command="toggle-popover" disabled>${icon('restore')}</button><div id="recent-menu" class="popup-menu recent-menu" popover="auto"><div id="recent-menu-list" focusgroup="menu nomemory" aria-labelledby="recent-menu-button"></div></div></div><button id="settings" class="icon-button" title="Settings (⌘ ,)" aria-label="Settings">${icon('settings')}</button></div></header>
@@ -141,6 +165,8 @@ app.innerHTML = `
   <div id="tab-menu-anchor" class="context-menu-anchor" aria-hidden="true"></div>
   <div id="tab-context-menu" class="popup-menu" popover="auto">
     <div focusgroup="menu nomemory" tabindex="-1" aria-label="Terminal tab actions">
+      <button id="tab-menu-rename" type="button" data-tab-action="rename">${icon('edit')}<span>Rename terminal…</span></button>
+      <hr/>
       <button id="tab-menu-split-right" type="button" data-tab-action="split-right">${icon('splitRight')}<span>Split right</span><span class="hint" aria-hidden="true">⌘ D</span></button>
       <button id="tab-menu-split-below" type="button" data-tab-action="split-below">${icon('splitDown')}<span>Split below</span><span class="hint" aria-hidden="true">⌘ ⇧ D</span></button>
       <hr id="tab-menu-split-sep" hidden/>
@@ -164,9 +190,10 @@ app.innerHTML = `
     <span id="palette-status" class="visually-hidden" role="status" aria-live="polite"></span>
     <div class="palette-footer" aria-hidden="true"><span>↑↓ navigate</span><span>↵ select</span><span>Esc close</span></div>
   </dialog>
-  <dialog id="workspace-dialog"><form id="workspace-form"><h1>New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" placeholder="My project"/><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
+  <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title"><form id="workspace-form" novalidate><h1 id="workspace-dialog-title">New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="My project"/><p id="workspace-name-error" class="field-error" role="alert" hidden></p><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
+  <dialog id="rename-terminal-dialog" closedby="any" aria-labelledby="rename-terminal-title"><form id="rename-terminal-form" novalidate><h1 id="rename-terminal-title">Rename terminal</h1><label for="rename-terminal-name">Name</label><input id="rename-terminal-name" required maxlength="40" autocomplete="off" spellcheck="false" autofocus aria-describedby="rename-terminal-hint"/><p id="rename-terminal-hint" class="field-hint">Each open terminal has a unique name.</p><p id="rename-terminal-error" class="field-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Rename ${icon('arrow')}</button></div></form></dialog>
   <dialog id="split-group-dialog" closedby="any" aria-labelledby="split-group-title"><form id="split-group-form"><h1 id="split-group-title">Split group</h1><label for="split-group-name">Name</label><input id="split-group-name" maxlength="40" placeholder="Split" autocomplete="off" autofocus/><p class="field-hint">Leave blank to use the default Split label.</p><fieldset class="color-fieldset"><legend>Color <output id="split-group-color-value">Default</output></legend><div id="split-group-colors" class="color-swatches" role="radiogroup" aria-label="Split group color presets"></div><div class="color-trigger-row"><button id="split-group-custom-toggle" type="button" class="color-palette-trigger" aria-expanded="false" aria-controls="split-group-color-palette"><span id="split-group-custom-dot" class="color-swatch-dot" data-custom-spectrum aria-hidden="true">${icon('check')}</span><span class="color-palette-trigger-label">Custom color palette</span><span id="split-group-custom-hex" class="color-palette-trigger-hex"></span><span class="color-palette-trigger-chevron" aria-hidden="true">${icon('chevronDown')}</span></button></div><div id="split-group-color-palette" hidden></div></fieldset><fieldset class="layout-fieldset"><legend>Layout <output id="split-group-layout-value">Side by side</output></legend><div id="split-group-layout" class="layout-choices" role="radiogroup" aria-label="Split group layout"><button type="button" class="layout-choice" role="radio" aria-checked="true" data-direction="row" tabindex="0">${icon('splitRight')}<span>Side by side</span></button><button type="button" class="layout-choice" role="radio" aria-checked="false" data-direction="column" tabindex="-1">${icon('splitDown')}<span>Stacked</span></button></div></fieldset><p class="field-hint">↑ / ↓ move between options. ← / → choose a color, adjust palette sliders, or switch layout.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Save ${icon('arrow')}</button></div></form></dialog>
-  <dialog id="settings-dialog"><h1>Settings</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><div class="setting-group" id="theme-color-setting"><div class="setting-heading" id="theme-color-heading"><span>Main color</span><output id="theme-color-value">${themeColor === DEFAULT_MAIN_COLOR ? 'Default' : themeColor.toUpperCase()}</output></div><div class="color-trigger-row"><button id="theme-color-trigger" type="button" class="color-palette-trigger" aria-expanded="false" aria-controls="theme-color-palette"><span id="theme-color-dot" class="color-swatch-dot" aria-hidden="true"></span><span class="color-palette-trigger-label">Color palette</span><span id="theme-color-hex" class="color-palette-trigger-hex">${themeColor.toUpperCase()}</span><span class="color-palette-trigger-chevron" aria-hidden="true">${icon('chevronDown')}</span></button><button id="theme-color-reset" type="button" class="color-reset-button" ${themeColor === DEFAULT_MAIN_COLOR ? 'disabled' : ''}>Reset</button></div><div id="theme-color-palette" hidden></div><p class="field-hint">Derived surfaces, borders, and text adapt automatically while preserving tone differences.</p></div><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div id="settings-shortcuts" class="shortcut-list"><span>Command palette</span><kbd>${formatShortcut('P')}</kbd><span>New workspace</span><kbd>⌘ T</kbd><span>Recover closed terminal</span><kbd>${formatShiftShortcut('T')}</kbd><span>Split right</span><kbd>⌘ D</kbd><span>Split below</span><kbd>⌘ ⇧ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Find in terminal</span><kbd>${formatShortcut('F')}</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd><span>Settings</span><kbd>⌘ ,</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Settings stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
+  <dialog id="settings-dialog"><h1>Settings</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider or toggle.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><div class="setting-group" id="theme-color-setting"><div class="setting-heading" id="theme-color-heading"><span>Main color</span><output id="theme-color-value">${themeColor === DEFAULT_MAIN_COLOR ? 'Default' : themeColor.toUpperCase()}</output></div><div class="color-trigger-row"><button id="theme-color-trigger" type="button" class="color-palette-trigger" aria-expanded="false" aria-controls="theme-color-palette"><span id="theme-color-dot" class="color-swatch-dot" aria-hidden="true"></span><span class="color-palette-trigger-label">Color palette</span><span id="theme-color-hex" class="color-palette-trigger-hex">${themeColor.toUpperCase()}</span><span class="color-palette-trigger-chevron" aria-hidden="true">${icon('chevronDown')}</span></button><button id="theme-color-reset" type="button" class="color-reset-button" ${themeColor === DEFAULT_MAIN_COLOR ? 'disabled' : ''}>Reset</button></div><div id="theme-color-palette" hidden></div><p class="field-hint">Derived surfaces, borders, and text adapt automatically while preserving tone differences.</p></div><div class="setting-group setting-toggle-group" id="agent-indicators-setting"><div class="setting-toggle-row"><label class="setting-toggle-label" for="agent-indicators" id="agent-indicators-heading">Agent status</label><input id="agent-indicators" class="setting-switch" type="checkbox" switch ${agentIndicatorsEnabled ? 'checked' : ''}/></div><p class="field-hint">Show agy (Gemini), Claude, and Codex icons with thinking spinner, green (just responded), and orange (left aside) states.</p></div><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div id="settings-shortcuts" class="shortcut-list"><span>Command palette</span><kbd>${formatShortcut('P')}</kbd><span>New workspace</span><kbd>⌘ T</kbd><span>Recover closed terminal</span><kbd>${formatShiftShortcut('T')}</kbd><span>Split right</span><kbd>⌘ D</kbd><span>Split below</span><kbd>⌘ ⇧ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Find in terminal</span><kbd>${formatShortcut('F')}</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd><span>Settings</span><kbd>⌘ ,</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Settings stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
   <dialog id="close-dialog"><h1>Close this terminal?</h1><p>This hides the terminal and keeps its running session recoverable via Recently closed (${formatShiftShortcut('T')}) until you clear it or quit Atelier.</p><div class="dialog-actions"><button data-dismiss>Keep open</button><button id="confirm-close" class="danger">Close terminal</button></div></dialog>
 `;
 
@@ -181,6 +208,107 @@ function toast(message: string) {
 }
 function focusTerminal() { activePane()?.terminal.focus(); }
 function shortPath(path: string) { return path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~'); }
+function normalizeTerminalName(name: string): string {
+  return name.trim().toLowerCase();
+}
+function findTerminalByName(name: string, excludePaneKey?: string): Pane | undefined {
+  const normalized = normalizeTerminalName(name);
+  if (!normalized) return undefined;
+  for (const workspace of workspaces) {
+    for (const pane of workspace.panes) {
+      if (pane.key === excludePaneKey || pane.disposed || pane.parked) continue;
+      if (normalizeTerminalName(pane.tabName) === normalized) return pane;
+    }
+  }
+  return undefined;
+}
+function nextDefaultTerminalName(): string {
+  let candidate = '';
+  do {
+    candidate = `Terminal ${++terminalCount}`;
+  } while (findTerminalByName(candidate));
+  return candidate;
+}
+function uniqueRecoveredTerminalName(preferredName: string): string {
+  const base = preferredName.trim() || nextDefaultTerminalName();
+  if (!findTerminalByName(base)) return base;
+  let suffix = 2;
+  while (findTerminalByName(`${base} (${suffix})`)) suffix++;
+  return `${base} (${suffix})`;
+}
+
+function paneIconName(source: { agent?: AgentKind }): string {
+  return agentIndicatorsEnabled && source.agent ? AGENT_META[source.agent].iconKey : 'terminal';
+}
+function paneAgentState(pane: Pane): AgentActivityState | undefined {
+  return agentIndicatorsEnabled && pane.agent ? pane.agentState : undefined;
+}
+function paneAgentStatusText(pane: Pane): string | undefined {
+  if (!agentIndicatorsEnabled || !pane.agent) return undefined;
+  return `${AGENT_META[pane.agent].label} · ${AGENT_STATE_LABELS[pane.agentState]}`;
+}
+function isPaneFocused(pane: Pane): boolean {
+  return !pane.disposed && !pane.parked && activePane() === pane;
+}
+function syncPaneAgentHeader(pane: Pane) {
+  const iconName = paneIconName(pane);
+  const agentState = paneAgentState(pane);
+  const sig = `${pane.tabName}:${iconName}:${agentState ?? 'none'}`;
+  if (pane.renderedAgentSig === sig) return;
+  pane.renderedAgentSig = sig;
+  const heading = pane.element.querySelector<HTMLButtonElement>('.pane-heading');
+  const iconHost = pane.element.querySelector<HTMLElement>('.pane-icon');
+  const statusHost = pane.element.querySelector<HTMLElement>('.pane-agent-status');
+  if (iconHost) {
+    iconHost.innerHTML = icon(iconName);
+    if (agentState) iconHost.dataset.agentState = agentState;
+    else delete iconHost.dataset.agentState;
+  }
+  if (statusHost) {
+    const showIndicator = agentState === 'thinking' || agentState === 'responded' || agentState === 'aside';
+    statusHost.hidden = !showIndicator;
+    if (showIndicator) {
+      statusHost.dataset.agentState = agentState;
+      statusHost.innerHTML = renderAgentStatusIndicator(agentState);
+      statusHost.title = paneAgentStatusText(pane) ?? '';
+    } else {
+      delete statusHost.dataset.agentState;
+      statusHost.replaceChildren();
+      statusHost.title = '';
+    }
+  }
+  if (heading) {
+    const statusText = paneAgentStatusText(pane);
+    heading.title = statusText
+      ? `${pane.tabName} · ${statusText} · focus terminal · hold or drag to move or unsplit · right-click for options`
+      : `${pane.tabName} · focus terminal · hold or drag to move or unsplit · right-click for options`;
+    heading.setAttribute('aria-label', statusText ? `Focus ${pane.tabName} (${statusText})` : `Focus ${pane.tabName}`);
+  }
+}
+function syncPaneAgentSnapshot(pane: Pane): boolean {
+  const next = pane.agentTracker.snapshot();
+  const changed = pane.agent !== next.agent || pane.agentState !== next.state;
+  pane.agent = next.agent;
+  pane.agentState = next.state;
+  syncPaneAgentHeader(pane);
+  return changed;
+}
+function syncPaneFocusStates() {
+  const currentActive = activePane();
+  const nextKey = currentActive && !currentActive.disposed && !currentActive.parked ? currentActive.key : '';
+  if (nextKey === lastFocusedPaneKey) return;
+  const allPanes = workspaces.flatMap(workspace => workspace.panes);
+  const prevPane = lastFocusedPaneKey ? allPanes.find(item => item.key === lastFocusedPaneKey) : undefined;
+  lastFocusedPaneKey = nextKey;
+  let changed = false;
+  if (prevPane && !prevPane.disposed && prevPane.agentTracker.onFocusChange(false)) {
+    changed = syncPaneAgentSnapshot(prevPane) || changed;
+  }
+  if (currentActive && !currentActive.disposed && currentActive.agentTracker.onFocusChange(true)) {
+    changed = syncPaneAgentSnapshot(currentActive) || changed;
+  }
+  if (changed) renderSidebar();
+}
 
 function splitGroupDisplayName(workspace: Workspace) {
   return workspace.groupName?.trim() || 'Split';
@@ -350,7 +478,9 @@ function updateSplitMenuState() {
 function closedEntryMeta(entry: ClosedTerminal): string {
   const parts: string[] = [];
   const isLive = Boolean(entry.livePane && !entry.livePane.disposed && (entry.livePane.status === 'running' || entry.livePane.status === 'starting'));
-  if (entry.foregroundProcess) {
+  if (agentIndicatorsEnabled && entry.agent) {
+    parts.push(AGENT_META[entry.agent].shortLabel);
+  } else if (entry.foregroundProcess) {
     parts.push(entry.foregroundProcess);
   } else if (desktop) {
     parts.push(isLive ? 'live' : 'ended');
@@ -397,7 +527,7 @@ function updateRecentMenuState() {
     pathEl.className = 'recent-item-path';
     pathEl.textContent = closedEntryMeta(entry);
     copy.append(nameEl, pathEl);
-    button.insertAdjacentHTML('beforeend', icon('terminal'));
+    button.insertAdjacentHTML('beforeend', icon(paneIconName(entry)));
     button.append(copy);
     if (index === 0) {
       const hint = document.createElement('span');
@@ -426,12 +556,14 @@ function updateRecentMenuState() {
 }
 
 function updateChrome() {
+  syncPaneFocusStates();
   updateSplitMenuState();
   updateRecentMenuState();
   for (const item of workspaces) {
     for (const itemPane of item.panes) {
       itemPane.element.classList.toggle('is-active', itemPane.key === item.activePane);
       itemPane.element.querySelector<HTMLButtonElement>('.unsplit-pane')!.hidden = item.panes.length < 2;
+      syncPaneAgentHeader(itemPane);
     }
   }
   renderSidebar();
@@ -525,13 +657,20 @@ function renderSidebar() {
     const pane = allPanes.find(item => item.key === key);
     if (!pane) continue;
     const selected = pane.key === activePane()?.key;
+    const agentState = paneAgentState(pane);
+    const statusText = paneAgentStatusText(pane);
+    const showStatus = agentState === 'thinking' || agentState === 'responded' || agentState === 'aside';
     const tab = document.createElement('button');
     tab.className = `top-tab ${selected ? 'selected' : ''}`;
     tab.dataset.tabKey = pane.key;
+    if (agentState) tab.dataset.agentState = agentState;
     tab.setAttribute('aria-current', selected ? 'page' : 'false');
-    tab.innerHTML = `${icon('terminal')}<span class="tab-name"></span>`;
+    if (statusText) tab.setAttribute('aria-label', `${pane.tabName}, ${statusText}`);
+    tab.innerHTML = `<span class="top-tab-icon"${agentState ? ` data-agent-state="${agentState}"` : ''}>${icon(paneIconName(pane))}</span><span class="tab-name"></span>${showStatus ? `<span class="agent-status tab-agent-status" data-agent-state="${agentState}" aria-hidden="true">${renderAgentStatusIndicator(agentState)}</span>` : ''}`;
     tab.querySelector('.tab-name')!.textContent = pane.tabName;
-    tab.title = `${pane.tabName} · drag to reorder or onto any edge of a terminal to split · right-click for split options`;
+    tab.title = statusText
+      ? `${pane.tabName} · ${statusText} · drag to reorder or onto any edge of a terminal to split · right-click for options`
+      : `${pane.tabName} · drag to reorder or onto any edge of a terminal to split · right-click for options`;
     tab.onclick = () => { selectTerminal(pane.key, false); };
     tab.oncontextmenu = event => openTabContextMenu(event, pane);
     installTerminalDrag(tab, pane);
@@ -553,14 +692,23 @@ function renderSidebar() {
     const pane = allPanes.find(item => item.key === key);
     if (!pane) continue;
     const owner = workspaces.find(item => item.panes.includes(pane))!;
+    const agentState = paneAgentState(pane);
+    const statusText = paneAgentStatusText(pane);
+    const showStatus = agentState === 'thinking' || agentState === 'responded' || agentState === 'aside';
     const button = document.createElement('button');
     button.dataset.tabKey = key;
     button.className = `workspace-item ${key === activePane()?.key ? 'selected' : ''}`;
+    if (agentState) button.dataset.agentState = agentState;
     button.setAttribute('aria-current', key === activePane()?.key ? 'page' : 'false');
-    button.innerHTML = `<span class="workspace-icon">${icon('terminal')}</span><span class="workspace-copy"><span class="workspace-name"></span></span><span class="workspace-number"></span>`;
+    if (statusText) button.setAttribute('aria-label', `${pane.tabName}, ${statusText}`);
+    button.innerHTML = `<span class="workspace-icon"${agentState ? ` data-agent-state="${agentState}"` : ''}>${icon(paneIconName(pane))}</span><span class="workspace-copy"><span class="workspace-name"></span></span><span class="workspace-meta">${showStatus ? `<span class="agent-status workspace-agent-status" data-agent-state="${agentState}" aria-hidden="true">${renderAgentStatusIndicator(agentState)}</span>` : ''}<span class="workspace-number"></span></span>`;
     button.querySelector('.workspace-name')!.textContent = pane.tabName;
     button.querySelector('.workspace-number')!.textContent = index < 9 ? `${index + 1}` : '';
-    button.title = `${pane.tabName} · ${owner.panes.length > 1 ? splitGroupDisplayName(owner) : owner.name} · right-click for split options`;
+    const titleParts = [pane.tabName];
+    if (statusText) titleParts.push(statusText);
+    if (owner.panes.length > 1) titleParts.push(splitGroupDisplayName(owner));
+    titleParts.push('right-click for options');
+    button.title = titleParts.join(' · ');
     button.onclick = () => { selectTerminal(key, false); $('#workspaces').querySelector<HTMLButtonElement>(`[data-tab-key="${key}"]`)?.focus(); };
     button.oncontextmenu = event => openTabContextMenu(event, pane);
     installTerminalDrag(button, pane);
@@ -736,7 +884,7 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
       ghost = document.createElement('div');
       ghost.className = 'terminal-drag-preview';
       ghost.setAttribute('aria-hidden', 'true');
-      ghost.innerHTML = `${icon('terminal')}<span class="drag-title"></span><span class="drag-hint"></span>`;
+      ghost.innerHTML = `${icon(paneIconName(pane))}<span class="drag-title"></span><span class="drag-hint"></span>`;
       ghost.querySelector('.drag-title')!.textContent = pane.tabName;
       document.body.append(ghost);
       const owner = workspaces.find(item => item.panes.includes(pane));
@@ -860,11 +1008,15 @@ const closingPanes = new WeakSet<Pane>();
 function syncParkedEntry(pane: Pane) {
   const entry = recentlyClosed.find(item => item.livePane === pane);
   if (!entry) return;
-  const changed = entry.cwd !== pane.cwd || entry.title !== pane.title || entry.foregroundProcess !== pane.foregroundProcess;
+  const changed = entry.cwd !== pane.cwd
+    || entry.title !== pane.title
+    || entry.foregroundProcess !== pane.foregroundProcess
+    || entry.agent !== pane.agent;
   if (!changed) return;
   entry.cwd = pane.cwd;
   entry.title = pane.title;
   entry.foregroundProcess = pane.foregroundProcess;
+  entry.agent = pane.agent;
   recentMenuVersion++;
   updateRecentMenuState();
 }
@@ -875,7 +1027,23 @@ async function refreshPaneState(pane: Pane) {
   try {
     const state = await invoke<SessionState>('get_session_state', { id: pane.info.id });
     if (pane.disposed) return;
+    const prevAgent = pane.agent;
     pane.foregroundProcess = state.foregroundProcess || undefined;
+    const agentChanged = pane.agentTracker.onProcessState(
+      state.agent ?? undefined,
+      state.agentCpuNs ?? undefined,
+      pane.foregroundProcess,
+      isPaneFocused(pane),
+    );
+    const snapshotChanged = syncPaneAgentSnapshot(pane);
+    // When a running agent disappears on one check, confirm quickly so exiting an agent clears promptly.
+    if (prevAgent && !state.agent && pane.agent && !pane.parked) {
+      clearTimeout(pane.stateTimer);
+      pane.stateTimer = setTimeout(() => {
+        pane.stateTimer = undefined;
+        void refreshPaneState(pane);
+      }, 600);
+    }
     if (state.cwd) {
       const osc7Fresh = pane.sawOsc7 && Date.now() - (pane.lastOsc7At ?? 0) < 600;
       const kernelChanged = state.cwd !== pane.lastKernelCwd;
@@ -885,7 +1053,11 @@ async function refreshPaneState(pane: Pane) {
         pane.element.querySelector('.pane-path')!.textContent = shortPath(pane.cwd);
       }
     }
-    if (pane.parked) syncParkedEntry(pane);
+    if (pane.parked) {
+      syncParkedEntry(pane);
+    } else if (agentChanged || snapshotChanged) {
+      renderSidebar();
+    }
   } catch { /* Ignore transient query errors if the session just exited. */ }
 }
 
@@ -921,18 +1093,25 @@ async function terminateAndDisposePane(pane: Pane) {
   }
 }
 
-function createWorkspace(name = `Terminal ${++workspaceCount}`, cwd = '~', options?: { workspaceKey?: string; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string }) {
+function createWorkspace(name?: string, cwd = '~', options?: { workspaceKey?: string; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string }) {
   const element = document.createElement('div');
   element.className = 'workspace-panes';
   const reuseKey = options?.workspaceKey && !workspaces.some(item => item.key === options.workspaceKey)
     ? options.workspaceKey
     : crypto.randomUUID();
-  const workspace: Workspace = { key: reuseKey, name, cwd, panes: [], activePane: '', element, layout: null };
+  const resolvedName = options?.tabName?.trim() || name?.trim() || nextDefaultTerminalName();
+  const workspace: Workspace = { key: reuseKey, name: resolvedName, cwd, panes: [], activePane: '', element, layout: null };
   workspaces.push(workspace);
   $('#stage').append(element);
   activeWorkspace = workspace.key;
   for (const item of workspaces) item.element.hidden = item.key !== workspace.key;
-  addPane(workspace, cwd, options ? { edge: 'right', paneKey: options.paneKey, tabName: options.tabName, orderIndex: options.orderIndex, transcript: options.transcript } : undefined);
+  addPane(workspace, cwd, {
+    edge: 'right',
+    paneKey: options?.paneKey,
+    tabName: resolvedName,
+    orderIndex: options?.orderIndex,
+    transcript: options?.transcript,
+  });
   selectWorkspace(workspace.key);
 }
 
@@ -946,7 +1125,7 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
   if (workspace.panes.length >= 4) return;
   const element = document.createElement('article');
   element.className = 'pane';
-  element.innerHTML = `<div class="pane-header"><button class="pane-heading" data-enter-pane aria-label="Focus terminal" title="Focus terminal · hold or drag to move or unsplit">${icon('terminal')}<span class="shell-name">shell</span><span class="pane-path"></span></button><div class="pane-actions"><button class="icon-button find-pane" aria-label="Find in terminal" title="Find in terminal (${formatShortcut('F')})">${icon('search')}</button><button class="icon-button unsplit-pane" aria-label="Unsplit terminal" title="Unsplit terminal">${icon('unsplit')}</button><button class="icon-button close-pane" aria-label="Close terminal" title="Close terminal (⌘ W)">${icon('close')}</button></div></div><div class="terminal-host"></div>`;
+  element.innerHTML = `<div class="pane-header"><button class="pane-heading" data-enter-pane aria-label="Focus terminal" title="Focus terminal · hold or drag to move or unsplit"><span class="pane-icon">${icon('terminal')}</span><span class="shell-name">shell</span><span class="pane-path"></span><span class="agent-status pane-agent-status" aria-hidden="true" hidden></span></button><div class="pane-actions"><button class="icon-button find-pane" aria-label="Find in terminal" title="Find in terminal (${formatShortcut('F')})">${icon('search')}</button><button class="icon-button unsplit-pane" aria-label="Unsplit terminal" title="Unsplit terminal">${icon('unsplit')}</button><button class="icon-button close-pane" aria-label="Close terminal" title="Close terminal (⌘ W)">${icon('close')}</button></div></div><div class="terminal-host"></div>`;
   workspace.element.append(element);
   const terminal = new Terminal({
     cursorBlink: true, cursorStyle: 'bar', fontSize, lineHeight: 1.15,
@@ -962,9 +1141,9 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
   const paneKey = splitOptions?.paneKey && !terminalOrder.includes(splitOptions.paneKey)
     ? splitOptions.paneKey
     : crypto.randomUUID();
-  const pane: Pane = { key: paneKey, tabName: splitOptions?.tabName ?? `${/^Terminal(?: \d+)?$/.test(workspace.name) ? 'Terminal' : workspace.name} ${++terminalCount}`, rehome: owner => { workspace = owner; }, terminal, fit, search, element, observer: new ResizeObserver(() => {
+  const pane: Pane = { key: paneKey, tabName: splitOptions?.tabName?.trim() || nextDefaultTerminalName(), rehome: owner => { workspace = owner; }, terminal, fit, search, element, observer: new ResizeObserver(() => {
     if (!pane.disposed && !pane.parked && !workspace.element.hidden) { fit.fit(); if (activePane() === pane) updateChrome(); }
-  }), status: desktop ? 'starting' : 'preview', title: 'shell', cwd, disposed: false, parked: false, ready: Promise.resolve() };
+  }), status: desktop ? 'starting' : 'preview', title: 'shell', cwd, agentState: 'active', agentTracker: createAgentTracker(), disposed: false, parked: false, ready: Promise.resolve() };
   const targetKey = splitOptions?.targetKey && workspace.panes.some(item => item.key === splitOptions.targetKey)
     ? splitOptions.targetKey
     : (workspace.activePane || workspace.panes[workspace.panes.length - 1]?.key);
@@ -997,7 +1176,9 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
     if (workspace.activePane !== pane.key) { workspace.activePane = pane.key; updateChrome(); }
   });
   element.querySelector<HTMLButtonElement>('[data-enter-pane]')!.onclick = () => { workspace.activePane = pane.key; updateChrome(); terminal.focus(); };
-  installTerminalDrag(element.querySelector<HTMLElement>('.pane-header')!, pane, { ignoreSelector: '.pane-actions' });
+  const paneHeader = element.querySelector<HTMLElement>('.pane-header')!;
+  paneHeader.oncontextmenu = event => openTabContextMenu(event, pane);
+  installTerminalDrag(paneHeader, pane, { ignoreSelector: '.pane-actions' });
   element.querySelector<HTMLButtonElement>('.find-pane')!.onclick = () => {
     for (const other of workspace.panes) if (other !== pane) other.search.clearDecorations();
     workspace.activePane = pane.key;
@@ -1009,8 +1190,10 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
   terminal.onTitleChange(title => {
     pane.title = title || 'shell';
     element.querySelector('.shell-name')!.textContent = pane.title;
+    const agentChanged = pane.agentTracker.onTitleChange(pane.title, pane.foregroundProcess, isPaneFocused(pane));
+    const snapshotChanged = syncPaneAgentSnapshot(pane);
     if (pane.parked) syncParkedEntry(pane);
-    else updateChrome();
+    else if (agentChanged || snapshotChanged) renderSidebar();
   });
   terminal.parser.registerOscHandler(7, data => {
     try {
@@ -1034,6 +1217,9 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
   let writes = Promise.resolve();
   terminal.onData(data => {
     if (pane.parked) return;
+    if (pane.agentTracker.onUserInput(data) && syncPaneAgentSnapshot(pane)) {
+      renderSidebar();
+    }
     if (data.includes('\r') || data.includes('\n')) schedulePaneStateRefresh(pane, 250);
     writes = writes.then(async () => {
       await pane.ready;
@@ -1074,12 +1260,20 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
     onEvent.onmessage = event => {
       if (pane.disposed) return;
       if (event.type === 'output') {
-        terminal.write(new Uint8Array(event.data));
-        if (!pane.parked) schedulePaneStateRefresh(pane, 500);
+        const chunk = new Uint8Array(event.data);
+        terminal.write(chunk);
+        if (!pane.parked) {
+          if (pane.agentTracker.onTerminalOutput(chunk, isPaneFocused(pane)) && syncPaneAgentSnapshot(pane)) {
+            renderSidebar();
+          }
+          schedulePaneStateRefresh(pane, 500);
+        }
       }
       if (event.type === 'exit') {
         pane.status = 'ended';
         pane.foregroundProcess = undefined;
+        pane.agentTracker.onSessionEnded();
+        syncPaneAgentSnapshot(pane);
         if (pane.parked) {
           pane.onParkedExit?.();
         } else {
@@ -1090,6 +1284,8 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
       if (event.type === 'error') {
         pane.status = 'error';
         pane.foregroundProcess = undefined;
+        pane.agentTracker.onSessionEnded();
+        syncPaneAgentSnapshot(pane);
         if (pane.parked) {
           pane.onParkedExit?.();
         } else {
@@ -1262,6 +1458,7 @@ function recordClosedTerminal(workspace: Workspace, pane: Pane, transcript: stri
     cwd: pane.cwd,
     title: pane.title,
     foregroundProcess: pane.foregroundProcess,
+    agent: pane.agent,
     closedAt: Date.now(),
     workspaceKey: workspace.key,
     wasSplit,
@@ -1296,7 +1493,9 @@ function recoverClosedTerminal(id?: string): boolean {
     ? workspaces.find(item => item.key === entry.workspaceKey && item.panes.length < 4)
     : undefined;
   const livePane = entry.livePane && !entry.livePane.disposed ? entry.livePane : undefined;
+  const recoveredName = uniqueRecoveredTerminalName(livePane ? livePane.tabName : entry.tabName);
   if (livePane) {
+    livePane.tabName = recoveredName;
     if (existingSplit) {
       if (existingSplit.panes.length === 1) {
         if (!existingSplit.groupName && entry.groupName) existingSplit.groupName = entry.groupName;
@@ -1324,7 +1523,7 @@ function recoverClosedTerminal(id?: string): boolean {
         : crypto.randomUUID();
       const workspace: Workspace = {
         key: reuseKey,
-        name: entry.workspaceName,
+        name: recoveredName,
         cwd: livePane.cwd,
         panes: [],
         activePane: '',
@@ -1366,18 +1565,18 @@ function recoverClosedTerminal(id?: string): boolean {
     addPane(existingSplit, entry.cwd, {
       targetKey,
       edge: entry.splitEdge ?? 'right',
-      tabName: entry.tabName,
+      tabName: recoveredName,
       transcript: entry.transcript,
     });
   } else {
-    createWorkspace(entry.workspaceName, entry.cwd, {
+    createWorkspace(recoveredName, entry.cwd, {
       workspaceKey: entry.workspaceKey,
-      tabName: entry.tabName,
+      tabName: recoveredName,
       orderIndex: entry.orderIndex,
       transcript: entry.transcript,
     });
   }
-  toast(`Recovered ${entry.tabName} (${shortPath(entry.cwd)}).`);
+  toast(`Recovered ${recoveredName} (${shortPath(entry.cwd)}).`);
   return true;
 }
 
@@ -1440,6 +1639,7 @@ async function closePane(workspace: Workspace, pane: Pane) {
         entry.cwd = pane.cwd;
         entry.title = pane.title;
         entry.foregroundProcess = undefined;
+        entry.agent = undefined;
         entry.livePane = undefined;
         detachAndDisposePane(pane);
         recentMenuVersion++;
@@ -1480,14 +1680,31 @@ async function closePane(workspace: Workspace, pane: Pane) {
   }
 }
 
+function setFieldError(input: HTMLInputElement, errorEl: HTMLElement, message?: string, baseDescribedBy?: string) {
+  if (message) {
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', baseDescribedBy ? `${errorEl.id} ${baseDescribedBy}` : errorEl.id);
+  } else {
+    errorEl.textContent = '';
+    errorEl.hidden = true;
+    input.removeAttribute('aria-invalid');
+    if (baseDescribedBy) input.setAttribute('aria-describedby', baseDescribedBy);
+    else input.removeAttribute('aria-describedby');
+  }
+}
+
 function openWorkspaceDialog() {
   const pane = activePane();
   const initialFolder = pane?.cwd || '~';
-  $<HTMLInputElement>('#workspace-name').value = '';
+  const nameInput = $<HTMLInputElement>('#workspace-name');
+  nameInput.value = '';
+  setFieldError(nameInput, $('#workspace-name-error'));
   const folderInput = $<HTMLInputElement>('#workspace-folder');
   folderInput.value = initialFolder;
   $<HTMLDialogElement>('#workspace-dialog').showModal();
-  $('#workspace-name').focus();
+  nameInput.focus();
   if (pane && desktop && pane.status === 'running') {
     void refreshPaneState(pane).then(() => {
       if ($<HTMLDialogElement>('#workspace-dialog').open && folderInput.value === initialFolder && pane.cwd !== initialFolder) {
@@ -1496,7 +1713,7 @@ function openWorkspaceDialog() {
     });
   }
 }
-function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'shortcuts') {
+function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'agent-indicators' | 'shortcuts') {
   const dialog = $<HTMLDialogElement>('#settings-dialog');
   dialog.querySelectorAll('.setting-target').forEach(element => element.classList.remove('setting-target'));
   setThemePaletteOpen(target === 'theme-color');
@@ -1511,6 +1728,11 @@ function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'short
     const trigger = $<HTMLButtonElement>('#theme-color-trigger');
     trigger.focus();
     $('#theme-color-setting').scrollIntoView({ block: 'nearest' });
+  } else if (target === 'agent-indicators') {
+    $('#agent-indicators-heading').classList.add('setting-target');
+    const toggle = $<HTMLInputElement>('#agent-indicators');
+    toggle.focus();
+    $('#agent-indicators-setting').scrollIntoView({ block: 'nearest' });
   } else if (target === 'shortcuts') {
     const shortcuts = $('#settings-shortcuts');
     shortcuts.classList.add('setting-target');
@@ -1534,9 +1756,12 @@ function paletteItems(): PaletteItem[] {
     const isActive = pane.key === currentPane?.key;
     const isSplit = !!owner && owner.panes.length > 1;
     const groupColor = isSplit ? splitColorDisplay(owner.groupColor) : undefined;
+    const agentMeta = agentIndicatorsEnabled && pane.agent ? AGENT_META[pane.agent] : undefined;
+    const agentState = paneAgentState(pane);
     const subtitleParts: string[] = [];
     if (isSplit) subtitleParts.push(`${splitGroupDisplayName(owner)} (${owner.panes.length})`);
-    if (pane.foregroundProcess) subtitleParts.push(pane.foregroundProcess);
+    if (agentMeta && agentState) subtitleParts.push(`${agentMeta.label} · ${AGENT_STATE_LABELS[agentState]}`);
+    else if (pane.foregroundProcess) subtitleParts.push(pane.foregroundProcess);
     else if (pane.title && pane.title !== 'shell') subtitleParts.push(pane.title);
     subtitleParts.push(shortPath(pane.cwd));
     items.push({
@@ -1547,10 +1772,13 @@ function paletteItems(): PaletteItem[] {
       badge: isActive ? 'Active' : undefined,
       shortcut: index < 9 ? `⌘ ${index + 1}` : undefined,
       accentColor: groupColor?.accent,
-      icon: 'terminal',
+      agentState,
+      icon: paneIconName(pane),
       keywords: [
         'terminal', 'switch', 'tab', 'pane', 'open',
         owner?.name ?? '', owner?.groupName ?? '', groupColor?.label ?? '', pane.title, pane.foregroundProcess ?? '', pane.cwd,
+        ...(agentMeta ? agentMeta.keywords : []),
+        ...(agentState ? [agentState, AGENT_STATE_LABELS[agentState]] : []),
       ],
       action: () => selectTerminal(pane.key, true),
     });
@@ -1623,6 +1851,17 @@ function paletteItems(): PaletteItem[] {
       keywords: ['create', 'new', 'terminal', 'workspace', 'named', 'folder', 'directory', 'project'],
       action: () => openWorkspaceDialog(),
     },
+    ...(currentPane
+      ? [{
+          id: 'action:rename-terminal',
+          category: 'Actions' as const,
+          title: 'Rename terminal…',
+          subtitle: `Rename ${currentPane.tabName}`,
+          icon: 'edit' as const,
+          keywords: ['rename', 'name', 'title', 'label', 'edit', 'terminal', 'tab', currentPane.tabName],
+          action: () => openRenameTerminalDialog(currentPane),
+        }]
+      : []),
     {
       id: 'action:split-terminal',
       category: 'Actions',
@@ -1714,6 +1953,28 @@ function paletteItems(): PaletteItem[] {
       icon: 'settings',
       keywords: ['settings', 'preferences', 'theme', 'color', 'colour', 'palette', 'background', 'tone', 'main', 'appearance', 'dark', 'light'],
       action: () => openSettings('theme-color'),
+    },
+    {
+      id: 'setting:agent-indicators',
+      category: 'Settings',
+      title: 'Agent status',
+      subtitle: `${agentIndicatorsEnabled ? 'Enabled' : 'Disabled'} · agy (Gemini), Claude, Codex · Settings`,
+      icon: 'agentAgy',
+      keywords: ['settings', 'preferences', 'agent', 'status', 'icon', 'thinking', 'spinner', 'agy', 'gemini', 'claude', 'codex', 'green', 'orange'],
+      action: () => openSettings('agent-indicators'),
+    },
+    {
+      id: 'setting:toggle-agent-indicators',
+      category: 'Settings',
+      title: agentIndicatorsEnabled ? 'Disable agent status' : 'Enable agent status',
+      subtitle: 'Toggle agy (Gemini), Claude, and Codex icons and activity indicators',
+      icon: 'agentAgy',
+      keywords: ['settings', 'preferences', 'toggle', 'agent', 'status', 'icon', 'thinking', 'agy', 'gemini', 'claude', 'codex'],
+      action: () => {
+        setAgentIndicatorsEnabled(!agentIndicatorsEnabled);
+        toast(agentIndicatorsEnabled ? 'Agent status indicators enabled.' : 'Agent status indicators disabled.');
+        focusTerminal();
+      },
     },
     {
       id: 'setting:sidebar',
@@ -2133,7 +2394,8 @@ tabContextMenu.addEventListener('click', event => {
   const action = button.dataset.tabAction;
   tabContextTarget = undefined;
   closeMenuPopover(tabContextMenu);
-  if (action === 'split-right') split('right', pane);
+  if (action === 'rename') openRenameTerminalDialog(pane);
+  else if (action === 'split-right') split('right', pane);
   else if (action === 'split-below') split('bottom', pane);
   else if (action === 'flip') {
     if (owner.key !== activeWorkspace) selectWorkspace(owner.key, false);
@@ -2169,14 +2431,94 @@ $('#search-input').onkeydown = event => {
   }
 };
 $('#search-close').onclick = () => { $('#search-bar').hidden = true; activePane()?.search.clearDecorations(); focusTerminal(); };
+const workspaceNameInput = $<HTMLInputElement>('#workspace-name');
+const workspaceNameError = $('#workspace-name-error');
+workspaceNameInput.addEventListener('input', () => {
+  if (!workspaceNameError.hidden) setFieldError(workspaceNameInput, workspaceNameError);
+});
+workspaceNameInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+});
 $('#workspace-form').onsubmit = event => {
   event.preventDefault();
-  const name = $<HTMLInputElement>('#workspace-name').value.trim();
-  if (!name) return;
+  const name = workspaceNameInput.value.trim();
+  if (!name) {
+    setFieldError(workspaceNameInput, workspaceNameError, 'Enter a terminal name.');
+    workspaceNameInput.focus();
+    return;
+  }
+  const existing = findTerminalByName(name);
+  if (existing) {
+    setFieldError(workspaceNameInput, workspaceNameError, `A terminal named “${existing.tabName}” already exists.`);
+    workspaceNameInput.focus();
+    workspaceNameInput.select();
+    return;
+  }
+  setFieldError(workspaceNameInput, workspaceNameError);
   const cwd = $<HTMLInputElement>('#workspace-folder').value.trim() || '~';
   $<HTMLDialogElement>('#workspace-dialog').close();
   createWorkspace(name, cwd);
 };
+
+const renameTerminalDialog = $<HTMLDialogElement>('#rename-terminal-dialog');
+const renameTerminalInput = $<HTMLInputElement>('#rename-terminal-name');
+const renameTerminalError = $('#rename-terminal-error');
+let renamingPane: Pane | undefined;
+
+function openRenameTerminalDialog(pane: Pane) {
+  if (pane.disposed || pane.parked || document.querySelector('dialog[open]')) return;
+  renamingPane = pane;
+  renameTerminalInput.value = pane.tabName;
+  setFieldError(renameTerminalInput, renameTerminalError, undefined, 'rename-terminal-hint');
+  renameTerminalDialog.showModal();
+  renameTerminalInput.focus();
+  renameTerminalInput.select();
+}
+renameTerminalInput.addEventListener('input', () => {
+  if (!renameTerminalError.hidden) setFieldError(renameTerminalInput, renameTerminalError, undefined, 'rename-terminal-hint');
+});
+renameTerminalInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+});
+$('#rename-terminal-form').onsubmit = event => {
+  event.preventDefault();
+  const pane = renamingPane;
+  if (!pane || pane.disposed || pane.parked) {
+    renameTerminalDialog.close();
+    return;
+  }
+  const name = renameTerminalInput.value.trim();
+  if (!name) {
+    setFieldError(renameTerminalInput, renameTerminalError, 'Enter a terminal name.', 'rename-terminal-hint');
+    renameTerminalInput.focus();
+    return;
+  }
+  const existing = findTerminalByName(name, pane.key);
+  if (existing) {
+    setFieldError(renameTerminalInput, renameTerminalError, `A terminal named “${existing.tabName}” already exists.`, 'rename-terminal-hint');
+    renameTerminalInput.focus();
+    renameTerminalInput.select();
+    return;
+  }
+  pane.tabName = name;
+  const owner = workspaces.find(item => item.panes.includes(pane));
+  if (owner && owner.panes.length === 1) owner.name = name;
+  setFieldError(renameTerminalInput, renameTerminalError, undefined, 'rename-terminal-hint');
+  updateChrome();
+  renameTerminalDialog.close();
+};
+renameTerminalDialog.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (active?.closest('.dialog-actions') && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    event.preventDefault();
+    event.stopPropagation();
+    const buttons = Array.from(renameTerminalDialog.querySelectorAll<HTMLButtonElement>('.dialog-actions button:not(:disabled)'));
+    const index = buttons.findIndex(button => button === active);
+    const delta = event.key === 'ArrowLeft' ? -1 : 1;
+    buttons[(index + delta + buttons.length) % buttons.length]?.focus();
+  }
+});
 const splitGroupDialog = $<HTMLDialogElement>('#split-group-dialog');
 const splitGroupColors = $('#split-group-colors');
 const splitGroupLayout = $('#split-group-layout');
@@ -2407,16 +2749,18 @@ splitGroupDialog.addEventListener('keydown', event => {
   }
 });
 if (!('closedBy' in HTMLDialogElement.prototype)) {
-  const outside = (event: PointerEvent) => {
-    const rect = splitGroupDialog.getBoundingClientRect();
+  const outside = (event: PointerEvent, dialog: HTMLDialogElement) => {
+    const rect = dialog.getBoundingClientRect();
     return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
   };
-  let pressedOutside = false;
-  splitGroupDialog.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
-  splitGroupDialog.addEventListener('pointerup', event => {
-    if (pressedOutside && outside(event)) splitGroupDialog.close();
-    pressedOutside = false;
-  });
+  for (const dialog of [splitGroupDialog, renameTerminalDialog]) {
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', event => { pressedOutside = outside(event, dialog); });
+    dialog.addEventListener('pointerup', event => {
+      if (pressedOutside && outside(event, dialog)) dialog.close();
+      pressedOutside = false;
+    });
+  }
 }
 
 const settingsDialog = $<HTMLDialogElement>('#settings-dialog');
@@ -2489,15 +2833,60 @@ themeColorReset.onclick = () => {
   themeColorTrigger.focus();
 };
 
+const agentIndicatorsToggle = $<HTMLInputElement>('#agent-indicators');
+const supportsNativeSwitch = 'switch' in HTMLInputElement.prototype;
+if (!supportsNativeSwitch) {
+  agentIndicatorsToggle.classList.add('switch-fallback');
+  agentIndicatorsToggle.setAttribute('role', 'switch');
+}
+function syncAgentIndicatorsToggle() {
+  agentIndicatorsToggle.checked = agentIndicatorsEnabled;
+  if (!supportsNativeSwitch) {
+    agentIndicatorsToggle.setAttribute('aria-checked', String(agentIndicatorsEnabled));
+  }
+}
+function setAgentIndicatorsEnabled(enabled: boolean) {
+  agentIndicatorsEnabled = enabled;
+  localStorage.setItem(AGENT_INDICATORS_KEY, String(enabled));
+  syncAgentIndicatorsToggle();
+  recentMenuVersion++;
+  for (const workspace of workspaces) {
+    for (const pane of workspace.panes) {
+      syncPaneAgentHeader(pane);
+    }
+  }
+  updateChrome();
+  if (enabled && desktop) {
+    for (const workspace of workspaces) {
+      for (const pane of workspace.panes) {
+        if (pane.status === 'running' && !pane.disposed && !pane.parked) {
+          void refreshPaneState(pane);
+        }
+      }
+    }
+  }
+}
+syncAgentIndicatorsToggle();
+agentIndicatorsToggle.addEventListener('change', () => {
+  setAgentIndicatorsEnabled(agentIndicatorsToggle.checked);
+});
+
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')) button.onclick = () => {
   const dialog = button.closest('dialog')!;
   dialog.close();
   if (dialog !== splitGroupDialog) focusTerminal();
 };
-for (const selector of ['#settings-dialog', '#workspace-dialog', '#close-dialog']) {
+for (const selector of ['#settings-dialog', '#workspace-dialog', '#rename-terminal-dialog', '#close-dialog']) {
   const dialog = $<HTMLDialogElement>(selector);
   dialog.addEventListener('close', () => {
     if (dialog === settingsDialog) setThemePaletteOpen(false);
+    if (dialog === renameTerminalDialog) {
+      renamingPane = undefined;
+      setFieldError(renameTerminalInput, renameTerminalError, undefined, 'rename-terminal-hint');
+    }
+    if (dialog.id === 'workspace-dialog') {
+      setFieldError(workspaceNameInput, workspaceNameError);
+    }
     dialog.querySelectorAll('.setting-target').forEach(element => element.classList.remove('setting-target'));
     if (document.querySelector('dialog[open]')) return;
     if (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('dialog:not([open])')) {
@@ -2529,9 +2918,24 @@ settingsDialog.addEventListener('keydown', event => {
     event.preventDefault();
     event.stopPropagation();
     (active === themeColorTrigger ? themeColorReset : themeColorTrigger).focus();
+    return;
+  }
+  if (active === agentIndicatorsToggle) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = event.key === 'ArrowRight';
+      if (agentIndicatorsEnabled !== next) setAgentIndicatorsEnabled(next);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) setAgentIndicatorsEnabled(!agentIndicatorsEnabled);
+    }
   }
 });
-for (const selector of ['#settings-dialog', '#workspace-dialog']) $(selector).addEventListener('keydown', event => {
+for (const selector of ['#settings-dialog', '#workspace-dialog', '#rename-terminal-dialog']) $(selector).addEventListener('keydown', event => {
   if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
@@ -2733,5 +3137,31 @@ document.addEventListener('keydown', event => {
 });
 
 setSidebarHidden(sidebarHidden);
-createWorkspace('Terminal', '~');
+createWorkspace(undefined, '~');
 if (appZoom !== 1) setAppZoom(appZoom);
+
+// Lightweight 1s agent activity tick (handles thinking -> responded -> left aside transitions)
+// and 2s desktop process inspection when agent indicators are enabled.
+let agentPollTick = 0;
+setInterval(() => {
+  if (!agentIndicatorsEnabled) return;
+  agentPollTick++;
+  let visualChanged = false;
+  const shouldPollProcesses = desktop && agentPollTick % 2 === 0;
+  for (const workspace of workspaces) {
+    for (const pane of workspace.panes) {
+      if (pane.disposed || pane.parked) continue;
+      if (pane.agentTracker.tick(isPaneFocused(pane)) && syncPaneAgentSnapshot(pane)) {
+        visualChanged = true;
+      }
+      if (shouldPollProcesses && pane.info && pane.status === 'running') {
+        const sinceRefresh = Date.now() - (pane.lastStateRefreshAt ?? 0);
+        const minGap = pane.agent ? 1500 : 2500;
+        if (sinceRefresh >= minGap) {
+          void refreshPaneState(pane);
+        }
+      }
+    }
+  }
+  if (visualChanged) renderSidebar();
+}, 1000);

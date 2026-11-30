@@ -29,12 +29,12 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 ## Funciones
 
 - Barra superior unificada de macOS con controles nativos de ventana, pestañas de espacios y acciones. Arrastra el espacio vacío superior para mover la ventana.
-- Espacios con nombre y hasta cuatro paneles de shell independientes por espacio.
+- Espacios con nombres de terminal únicos (los nombres personalizados se usan exactamente tal cual, sin añadir números detrás, mientras que las terminales creadas por defecto siguen numerándose como `Terminal 1`, `Terminal 2`, …), renombrado desde el menú contextual al hacer clic derecho en cualquier pestaña o cabecera de panel (o desde la paleta de comandos) y hasta cuatro paneles de shell independientes por espacio.
 - Colores ANSI, Unicode, historial de salida, programas interactivos, redimensionado y Ctrl+C.
 - Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, recuperar terminales cerradas recientemente, crear terminales e ir directo a ajustes.
 - Recuperación de terminales cerradas recientemente durante la sesión actual con ⌘ ⇧ T (Ctrl+Shift+T fuera de macOS), el menú de cerradas recientes de la barra superior, el menú contextual de pestañas o la paleta de comandos: mantiene las sesiones cerradas activas en segundo plano para restaurar exactamente la shell o CLI en ejecución (como agentes de programación, editores o TUIs interactivos), la carpeta actual, la posición de desplazamiento, el historial, el nombre y la posición en la vista dividida sin reiniciar, o restaura la salida previa junto con una shell nueva en su última carpeta si el proceso ya había terminado. Usa **Clear recently closed** (o sal de Atelier) para finalizar las sesiones guardadas.
 - Búsqueda dentro de la terminal activa (⌘ F / Ctrl+F fuera de macOS, o el botón de búsqueda de cada panel) y copiar/pegar nativo.
-- Barra lateral ocultable, ajustes separados de tamaño de texto y zoom general, y color principal personalizable de la terminal (con superficies, bordes y texto derivados automáticamente), todo guardado localmente.
+- Barra lateral ocultable, ajustes separados de tamaño de texto y zoom general, color principal personalizable de la terminal (con superficies, bordes y texto derivados automáticamente) e indicadores opcionales de estado de agentes para `agy` (Gemini), `claude` y `codex`, todo guardado localmente.
 - Navegación por teclado entre espacios, acciones de la barra lateral, herramientas y controles de paneles.
 - Confirmación antes de cerrar paneles activos y limpieza de las PTY al finalizar sesiones o salir.
 
@@ -66,9 +66,11 @@ Haz clic en una zona vacía fuera de la entrada para situar la navegación en el
 
 En la **paleta de comandos** (⌘ P / Ctrl+P fuera de macOS), escribe para filtrar terminales abiertas por nombre, crear nuevas terminales o divisiones e ir directamente a ajustes específicos (como Terminal font size, App zoom, Main color, visibilidad de la barra lateral o Keyboard shortcuts). Arriba/Abajo recorren los resultados de forma circular; Enter ejecuta la opción resaltada; Escape, hacer clic fuera o volver a pulsar ⌘ P cierra la paleta y restaura el foco.
 
-En **New workspace**, Arriba/Abajo recorre Name, Starting folder, Cancel y Create workspace sin cambiar el texto. Izquierda/Derecha permite editarlo normalmente. Enter activa el botón enfocado o envía el formulario desde un campo; Escape cancela.
+En **New workspace**, Arriba/Abajo recorre Name, Starting folder, Cancel y Create workspace sin cambiar el texto. Izquierda/Derecha permite editarlo normalmente. Enter activa el botón enfocado o envía el formulario desde un campo; Escape cancela. Los nombres personalizados se usan exactamente tal cual y deben ser únicos entre las terminales abiertas.
 
-En **Settings**, Arriba/Abajo recorre Terminal font size, App zoom, la paleta de Main color (y su botón Reset y deslizadores Hue/Color/Tone y campo Hex al desplegarla) y Done sin modificar valores. Izquierda/Derecha ajusta el deslizador seleccionado o edita el texto Hex. Enter activa el botón enfocado (o abre/cierra la paleta); Escape contrae la paleta si el foco está dentro, o cierra el diálogo.
+En **Rename terminal** (clic derecho en cualquier pestaña de la barra lateral, pestaña superior o barra superior del panel de terminal, o mediante **Rename terminal…** en la paleta de comandos), Arriba/Abajo recorre Name, Cancel y Rename sin cambiar el texto, Izquierda/Derecha edita el texto en Name o alterna entre Cancel y Rename, Enter envía o activa el botón enfocado y Escape o hacer clic fuera cancela. Los nombres deben ser únicos entre las terminales abiertas.
+
+En **Settings**, Arriba/Abajo recorre Terminal font size, App zoom, la paleta de Main color (y su botón Reset y deslizadores Hue/Color/Tone y campo Hex al desplegarla), Agent status y Done sin modificar valores. Izquierda/Derecha ajusta el deslizador seleccionado, edita el texto Hex o desactiva/activa el interruptor Agent status. Enter activa el botón enfocado (o abre/cierra la paleta / alterna Agent status); Escape contrae la paleta si el foco está dentro, o cierra el diálogo.
 
 En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal (o Close & quit en la última terminal abierta). Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
 
@@ -79,6 +81,16 @@ Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos l
 En **Settings** (⌘ ,), abre la **Color palette** de **Main color** para elegir cualquier color y tono principal mediante el panel 2D de color/tono, los deslizadores Hue/Color/Tone o el campo Hex. Las superficies, paneles, bordes, textos y colores derivados de la terminal se adaptan automáticamente respetando las diferencias de tono y el contraste legible. Usa **Reset** (o **Reset main color** en la paleta de comandos) para restaurar el tema `#000000` por defecto.
 
 El botón superior izquierdo o ⌘ B oculta/muestra la barra lateral. La elección se guarda y los paneles visibles se redimensionan para aprovechar el ancho disponible.
+
+### Indicadores de agentes de programación
+
+Cuando **Agent status** está activado en **Settings** (⌘ ,) o se alterna desde la paleta de comandos (⌘ P), Atelier inspecciona el árbol de procesos de cada terminal (y los metadatos de título en sesiones remotas) para detectar `agy` / `gemini` (Gemini), `claude` (Claude) y `codex` (Codex). El icono de la terminal en la barra lateral, las pestañas superiores, la cabecera del panel, la vista previa de arrastre y la paleta de comandos cambia al icono del agente junto con un indicador de actividad en vivo:
+
+- **Thinking** (ruedecita animada): el agente está pensando, generando respuesta o ejecutando herramientas.
+- **Just responded** (verde): el agente acaba de responder y está listo.
+- **Left aside** (naranja): la terminal del agente se ha consultado y dejado apartada sin enviar otro prompt, está esperando una acción o lleva tiempo sin atención.
+
+Desactivar **Agent status** restaura el icono estándar de terminal en toda la interfaz y detiene el sondeo de estado de agentes en segundo plano.
 
 ## Desarrollo
 
@@ -95,6 +107,7 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 | Ruta | Función |
 | --- | --- |
 | `src/main.ts` | Espacios, terminales, teclado, foco e IPC de Tauri |
+| `src/agent.ts` | Iconos de agentes y máquina de estados pensando/respondido/apartado |
 | `src/color.ts` | Conversión de color, contraste y paletas derivadas de tema y splits |
 | `src/color-picker.ts` | Selector reutilizable en línea de paleta de color y tono |
 | `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado |
@@ -108,13 +121,13 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 
 Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier conserva el estado de terminales cerradas (sesiones activas en reserva e instantáneas de salida de sesiones terminadas) únicamente en memoria durante la sesión actual (se finalizan y borran con **Clear recently closed**, al superar 15 entradas o al salir) y nunca guarda la salida de terminal en disco. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
 
-La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina todas las sesiones abiertas y en reserva. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado estado de agentes, recuento de tokens, paneles de Git ni restauración tras reiniciar la app.
+La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina todas las sesiones abiertas y en reserva. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado recuento de tokens, paneles de Git ni restauración tras reiniciar la app.
 
 Los paneles nuevos y la recuperación de terminales siguen la carpeta de trabajo activa mediante OSC 7 e inspección de procesos de macOS (`proc_pidinfo` / grupo de procesos en primer plano), por lo que cambiar de carpeta funciona incluso si la shell no emite OSC 7. No se han medido el consumo de memoria ni el rendimiento con salida sostenida de gran volumen.
 
 ### Pestañas y arrastre
 
-Cada pestaña superior representa una shell. Dividir a la derecha (⌘ D) crea otra shell al lado de la terminal activa, y dividir debajo (⌘ ⇧ D) la crea debajo de ella. Usa el selector de opciones junto a **Split**, haz clic derecho en cualquier pestaña de la barra lateral o superior, o ejecuta **Split terminal right**, **Split terminal below** o **Stack split vertically / Place split side by side** en la paleta de comandos para elegir distribuciones lado a lado o apiladas (hasta cuatro terminales por vista dividida).
+Cada pestaña superior representa una shell. Dividir a la derecha (⌘ D) crea otra shell al lado de la terminal activa, y dividir debajo (⌘ ⇧ D) la crea debajo de ella. Usa el selector de opciones junto a **Split**, haz clic derecho en cualquier pestaña de la barra lateral, la barra superior o la cabecera del panel de terminal (para **Rename terminal…**, opciones de división, recuperación y cierre), o ejecuta **Rename terminal…**, **Split terminal right**, **Split terminal below** o **Stack split vertically / Place split side by side** en la paleta de comandos para gestionar terminales y distribuciones lado a lado o apiladas (hasta cuatro terminales por vista dividida).
 
 Arrastra las pestañas en la barra lateral o superior para ordenarlas. Arrastra una pestaña —o mantén pulsada y arrastra directamente la barra superior del propio panel de terminal— sobre el borde izquierdo, derecho, superior o inferior de otro panel para colocar su sesión al lado, encima o debajo de esa terminal. También puedes arrastrar la cabecera de un panel o una pestaña del mismo split sobre el borde de otro panel para cambiarla de lado a debajo sin reiniciar su shell. Mover terminales conserva las shells activas y su salida.
 

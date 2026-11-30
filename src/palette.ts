@@ -1,3 +1,5 @@
+import { renderAgentStatusIndicator, type AgentActivityState } from './agent';
+
 export type PaletteCategory = 'Terminals' | 'Recently closed' | 'Actions' | 'Settings';
 
 export type PaletteItem = {
@@ -8,6 +10,7 @@ export type PaletteItem = {
   badge?: string;
   shortcut?: string;
   accentColor?: string;
+  agentState?: AgentActivityState;
   icon: string;
   keywords?: string[];
   action: () => void;
@@ -131,6 +134,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
 
     const iconWrap = document.createElement('span');
     iconWrap.className = 'palette-item-icon';
+    if (item.agentState) iconWrap.dataset.agentState = item.agentState;
     iconWrap.innerHTML = renderIcon(item.icon);
 
     const copy = document.createElement('span');
@@ -160,6 +164,15 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
     }
 
     row.append(iconWrap, copy);
+
+    if (item.agentState && item.agentState !== 'active') {
+      const indicator = document.createElement('span');
+      indicator.className = 'agent-status palette-agent-status';
+      indicator.dataset.agentState = item.agentState;
+      indicator.setAttribute('aria-hidden', 'true');
+      indicator.innerHTML = renderAgentStatusIndicator(item.agentState);
+      row.append(indicator);
+    }
 
     if (item.badge) {
       const badge = document.createElement('span');
