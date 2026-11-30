@@ -107,7 +107,11 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 | Ruta | Función |
 | --- | --- |
 | `src/main.ts` | Espacios, terminales, teclado, foco e IPC de Tauri |
-| `src/agent.ts` | Iconos de agentes y máquina de estados pensando/respondido/apartado |
+| `src/layout.ts` | Funciones puras del árbol de splits y geometría de soltado |
+| `src/menus.ts` | Alternativas de popover/focusgroup para menús, movimiento por teclado y cierre |
+| `src/app-markup.ts`, `src/icons.ts` | Marcado estático de la app e iconos de la interfaz |
+| `src/types.ts`, `src/platform.ts` | Tipos compartidos de espacios/paneles y utilidades de atajos por plataforma |
+| `src/agent.ts` | Iconos de agentes y máquina de estados pensando/respondido/necesita confirmación |
 | `src/color.ts` | Conversión de color, contraste y paletas derivadas de tema y splits |
 | `src/color-picker.ts` | Selector reutilizable en línea de paleta de color y tono |
 | `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado |

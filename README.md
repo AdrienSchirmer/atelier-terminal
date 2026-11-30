@@ -107,6 +107,10 @@ Backend tests launch a real login shell, verify input, Unicode, resizing, exit s
 | Path | Purpose |
 | --- | --- |
 | `src/main.ts` | Workspaces, terminal views, keyboard/focus handling, Tauri IPC |
+| `src/layout.ts` | Pure split-layout tree helpers and drop-edge geometry |
+| `src/menus.ts` | Popup-menu popover/focusgroup fallbacks, keyboard movement, and dismissal |
+| `src/app-markup.ts`, `src/icons.ts` | Static app shell markup and interface icons |
+| `src/types.ts`, `src/platform.ts` | Shared workspace/pane types and platform shortcut helpers |
 | `src/agent.ts` | Coding-agent icons and thinking/responded/needs-confirmation activity state machine |
 | `src/color.ts` | Color conversion, contrast checks, and derived theme/split palettes |
 | `src/color-picker.ts` | Reusable inline color and tone palette picker |

@@ -1,4 +1,4 @@
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -18,7 +18,6 @@ import {
   normalizeHex,
   SPLIT_COLORS,
   splitColorDisplay,
-  type PresetSplitColorId,
   type TerminalThemeTokens,
 } from './color';
 import { createColorPalette } from './color-picker';
@@ -27,75 +26,42 @@ import {
   AGENT_META,
   AGENT_STATE_LABELS,
   createAgentTracker,
-  isAgentIconKey,
-  renderAgentIcon,
   renderAgentStatusIndicator,
   type AgentActivityState,
   type AgentKind,
-  type AgentTracker,
 } from './agent';
+import { appMarkup } from './app-markup';
+import { icon } from './icons';
+import {
+  anyPopupMenuOpen as findOpenMenu,
+  closeMenuPopover,
+  installMenuDismissal,
+  installMenuKeyboard,
+  isMenuOpen,
+  menuItems,
+  openMenuPopover,
+  positionMenuFallback,
+} from './menus';
+import {
+  findParentSplit,
+  FULL_RECT,
+  layoutLeafRect,
+  layoutPaneOrder,
+  outerDropEdge,
+  removeFromLayout,
+  sameLayoutShape,
+  splitDropEdge,
+  splitLayoutAt,
+  wrapLayout,
+  type LayoutRect,
+  type SplitBranchNode,
+  type SplitDirection,
+  type SplitEdge,
+  type SplitNode,
+} from './layout';
+import { desktop, formatShiftShortcut, formatShortcut, hasPrimaryModifier } from './platform';
+import type { ClosedTerminal, Pane, SessionInfo, SessionState, SplitColorValue, TerminalEvent, Workspace } from './types';
 
-type SessionInfo = { id: number; shell: string; cwd: string };
-type SessionState = {
-  cwd: string | null;
-  foregroundProcess: string | null;
-  agent: AgentKind | null;
-  agentCpuNs: number | null;
-};
-type TerminalEvent = { type: 'output'; data: number[] } | { type: 'exit'; data: number | null } | { type: 'error'; data: string };
-type Pane = {
-  key: string; tabName: string; rehome: (owner: Workspace) => void; terminal: Terminal; fit: FitAddon; search: SearchAddon;
-  element: HTMLElement; observer: ResizeObserver; info?: SessionInfo;
-  status: 'starting' | 'running' | 'ended' | 'error' | 'preview';
-  title: string; cwd: string; foregroundProcess?: string;
-  agent?: AgentKind; agentState: AgentActivityState; agentTracker: AgentTracker;
-  renderedAgentSig?: string;
-  sawOsc7?: boolean; lastOsc7At?: number; lastKernelCwd?: string;
-  stateTimer?: ReturnType<typeof setTimeout>; lastStateRefreshAt?: number;
-  disposed: boolean; parked: boolean; ready: Promise<void>;
-  onParkedExit?: () => void;
-};
-type SplitColorValue = PresetSplitColorId | string;
-type SplitDirection = 'row' | 'column';
-type SplitEdge = 'left' | 'right' | 'top' | 'bottom';
-type SplitNode =
-  | { type: 'pane'; paneKey: string }
-  | { type: 'split'; direction: SplitDirection; ratio: number; first: SplitNode; second: SplitNode };
-type SplitBranchNode = Extract<SplitNode, { type: 'split' }>;
-type Workspace = {
-  key: string; name: string; cwd: string; panes: Pane[]; activePane: string; element: HTMLElement;
-  layout: SplitNode | null;
-  groupName?: string; groupColor?: SplitColorValue;
-};
-type ClosedTerminal = {
-  id: string;
-  tabName: string;
-  workspaceName: string;
-  cwd: string;
-  title: string;
-  foregroundProcess?: string;
-  agent?: AgentKind;
-  closedAt: number;
-  workspaceKey: string;
-  wasSplit: boolean;
-  siblingKey?: string;
-  splitEdge?: SplitEdge;
-  groupName?: string;
-  groupColor?: SplitColorValue;
-  orderIndex: number;
-  transcript: string;
-  // Live PTY + xterm kept mounted in #closed-stage so recovery resumes the exact running state.
-  livePane?: Pane;
-  viewportY?: number;
-  wasAtBottom?: boolean;
-};
-
-const desktop = isTauri();
-const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-const formatShortcut = (key: string) => (isMac ? `⌘ ${key}` : `Ctrl+${key}`);
-const formatShiftShortcut = (key: string) => (isMac ? `⌘ ⇧ ${key}` : `Ctrl+Shift+${key}`);
-const hasPrimaryModifier = (event: KeyboardEvent) =>
-  isMac ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey && !event.metaKey);
 const workspaces: Workspace[] = [];
 const recentlyClosed: ClosedTerminal[] = [];
 const MAX_CLOSED_TERMINALS = 15;
@@ -125,77 +91,8 @@ let currentTheme: TerminalThemeTokens = deriveTerminalTheme(themeColor);
 applyTerminalThemeToRoot(currentTheme);
 let toastTimer: ReturnType<typeof setTimeout>;
 
-const icons: Record<string, string> = {
-  terminal: '<path d="m5 6 5 6-5 6m8 0h6"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  split: '<path d="M8 4H3v16h5m8-16h5v16h-5M6 12h12M9 9l-3 3 3 3m6-6 3 3-3 3"/>',
-  splitRight: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
-  splitDown: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/>',
-  chevronDown: '<path d="m7 10 5 5 5-5"/>',
-  unsplit: '<path d="M10 4H4v16h16v-6M14 3h7v7m0-7L10 14"/>',
-  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
-  close: '<path d="m6 6 12 12M6 18 18 6"/>',
-  folder: '<path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11H3Z"/>',
-  settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
-  arrow: '<path d="m8 5 7 7-7 7"/>',
-  edit: '<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
-  check: '<path d="m5 12 5 5L20 7"/>',
-  restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-};
-const icon = (name: string) =>
-  isAgentIconKey(name)
-    ? renderAgentIcon(name)
-    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML = `
-    <header class="toolbar" data-tauri-drag-region><div class="window-controls-space" data-tauri-drag-region aria-hidden="true"></div><div class="titlebar-sidebar"><button id="toggle-sidebar" class="icon-button" title="Hide sidebar (⌘ B)" aria-label="Hide sidebar" aria-controls="sidebar" aria-expanded="true">${icon('sidebar')}</button></div><nav id="top-tabs" aria-label="Terminal tabs"></nav><div class="titlebar-drag-space" data-tauri-drag-region></div><div class="tools"><button id="command-palette" class="icon-button" title="Command palette (${formatShortcut('P')})" aria-label="Command palette" aria-haspopup="dialog">${icon('search')}</button><div class="split-control"><button id="split" class="toolbar-button" aria-label="Split terminal right" title="Split right (⌘ D)">${icon('split')}<span>Split</span></button><button id="split-menu-button" class="icon-button split-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Split options" title="Split options (side or below)" commandfor="split-menu" command="toggle-popover">${icon('chevronDown')}</button><div id="split-menu" class="popup-menu" popover="auto"><div focusgroup="menu nomemory" aria-labelledby="split-menu-button"><button id="menu-split-right" type="button" data-menu-action="split-right">${icon('splitRight')}<span>Split right</span><span class="hint" aria-hidden="true">⌘ D</span></button><button id="menu-split-below" type="button" data-menu-action="split-below">${icon('splitDown')}<span>Split below</span><span class="hint" aria-hidden="true">⌘ ⇧ D</span></button><hr id="menu-split-separator" hidden/><button id="menu-split-flip" type="button" data-menu-action="split-flip" hidden>${icon('splitDown')}<span class="menu-item-label">Stack vertically</span></button></div></div></div><button id="new-tab" class="toolbar-button" aria-label="New terminal workspace" title="New workspace (⌘ T)">${icon('plus')}<span>New</span></button><div class="recent-control"><button id="recent-menu-button" class="icon-button recent-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Recently closed terminals" title="No recently closed terminals (${formatShiftShortcut('T')})" commandfor="recent-menu" command="toggle-popover" disabled>${icon('restore')}</button><div id="recent-menu" class="popup-menu recent-menu" popover="auto"><div id="recent-menu-list" focusgroup="menu nomemory" aria-labelledby="recent-menu-button"></div></div></div><button id="settings" class="icon-button" title="Settings (⌘ ,)" aria-label="Settings">${icon('settings')}</button></div></header>
-  <aside id="sidebar" class="sidebar">
-    <div class="sidebar-label"><span>Terminals</span><button id="add-workspace" class="icon-button" title="New workspace" aria-label="New workspace">${icon('plus')}</button></div>
-    <nav id="workspaces" aria-label="Terminals"></nav>
-    <button id="new-workspace" class="new-workspace">${icon('plus')}<span>New workspace</span><kbd>⌘ T</kbd></button>
-  </aside>
-  <main>
-
-    <div id="search-bar" class="search-bar" hidden><label for="search-input">Find in terminal</label><input id="search-input" placeholder="Search output…" autocomplete="off"/><span id="search-result" role="status"></span><button id="search-prev" title="Previous match" aria-label="Previous match">↑</button><button id="search-next" title="Next match" aria-label="Next match">↓</button><button id="search-close" class="icon-button" aria-label="Close search">${icon('close')}</button></div>
-    <section id="stage" aria-label="Terminal panes"></section>
-    <div id="closed-stage" hidden aria-hidden="true"></div>
-  </main>
-  <div id="toast" role="status" hidden></div>
-  <div id="tab-menu-anchor" class="context-menu-anchor" aria-hidden="true"></div>
-  <div id="tab-context-menu" class="popup-menu" popover="auto">
-    <div focusgroup="menu nomemory" tabindex="-1" aria-label="Terminal tab actions">
-      <button id="tab-menu-rename" type="button" data-tab-action="rename">${icon('edit')}<span>Rename terminal…</span></button>
-      <hr/>
-      <button id="tab-menu-split-right" type="button" data-tab-action="split-right">${icon('splitRight')}<span>Split right</span><span class="hint" aria-hidden="true">⌘ D</span></button>
-      <button id="tab-menu-split-below" type="button" data-tab-action="split-below">${icon('splitDown')}<span>Split below</span><span class="hint" aria-hidden="true">⌘ ⇧ D</span></button>
-      <hr id="tab-menu-split-sep" hidden/>
-      <button id="tab-menu-flip" type="button" data-tab-action="flip" hidden>${icon('splitDown')}<span class="menu-item-label">Stack vertically</span></button>
-      <button id="tab-menu-edit-group" type="button" data-tab-action="edit-group" hidden>${icon('edit')}<span>Edit split group…</span></button>
-      <button id="tab-menu-unsplit" type="button" data-tab-action="unsplit" hidden>${icon('unsplit')}<span>Unsplit terminal</span></button>
-      <hr/>
-      <button id="tab-menu-recover" type="button" data-tab-action="recover" hidden>${icon('restore')}<span>Recover closed terminal</span><span class="hint" aria-hidden="true">${formatShiftShortcut('T')}</span></button>
-      <button id="tab-menu-close" type="button" data-tab-action="close">${icon('close')}<span>Close terminal</span><span class="hint" aria-hidden="true">⌘ W</span></button>
-    </div>
-  </div>
-  <dialog id="palette-dialog" closedby="any" aria-labelledby="palette-title">
-    <h1 id="palette-title" class="visually-hidden">Command palette</h1>
-    <div class="palette-header">
-      <span class="palette-search-icon">${icon('search')}</span>
-      <label for="palette-input" class="visually-hidden">Search terminals, actions, and settings</label>
-      <input id="palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="palette-list" placeholder="Search terminals, actions, or settings…" autocomplete="off" spellcheck="false" autofocus/>
-      <button id="palette-close" type="button" class="icon-button" aria-label="Close command palette" title="Close (Esc)">${icon('close')}</button>
-    </div>
-    <div id="palette-list" class="palette-list" role="listbox" aria-label="Command palette results"></div>
-    <span id="palette-status" class="visually-hidden" role="status" aria-live="polite"></span>
-    <div class="palette-footer" aria-hidden="true"><span>↑↓ navigate</span><span>↵ select</span><span>Esc close</span></div>
-  </dialog>
-  <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title"><form id="workspace-form" novalidate><h1 id="workspace-dialog-title">New workspace</h1><label for="workspace-name">Name</label><input id="workspace-name" required maxlength="40" autocomplete="off" spellcheck="false" placeholder="My project"/><p id="workspace-name-error" class="field-error" role="alert" hidden></p><label for="workspace-folder">Starting folder</label><input id="workspace-folder" placeholder="~" value="~" spellcheck="false"/><p class="field-hint">Use an absolute path or ~/your-project.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Create workspace ${icon('arrow')}</button></div></form></dialog>
-  <dialog id="rename-terminal-dialog" closedby="any" aria-labelledby="rename-terminal-title"><form id="rename-terminal-form" novalidate><h1 id="rename-terminal-title">Rename terminal</h1><label for="rename-terminal-name">Name</label><input id="rename-terminal-name" required maxlength="40" autocomplete="off" spellcheck="false" autofocus aria-describedby="rename-terminal-hint"/><p id="rename-terminal-hint" class="field-hint">Each open terminal has a unique name.</p><p id="rename-terminal-error" class="field-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Rename ${icon('arrow')}</button></div></form></dialog>
-  <dialog id="split-group-dialog" closedby="any" aria-labelledby="split-group-title"><form id="split-group-form"><h1 id="split-group-title">Split group</h1><label for="split-group-name">Name</label><input id="split-group-name" maxlength="40" placeholder="Split" autocomplete="off" autofocus/><p class="field-hint">Leave blank to use the default Split label.</p><fieldset class="color-fieldset"><legend>Color <output id="split-group-color-value">Default</output></legend><div id="split-group-colors" class="color-swatches" role="radiogroup" aria-label="Split group color presets"></div><div class="color-trigger-row"><button id="split-group-custom-toggle" type="button" class="color-palette-trigger" aria-expanded="false" aria-controls="split-group-color-palette"><span id="split-group-custom-dot" class="color-swatch-dot" data-custom-spectrum aria-hidden="true">${icon('check')}</span><span class="color-palette-trigger-label">Custom color palette</span><span id="split-group-custom-hex" class="color-palette-trigger-hex"></span><span class="color-palette-trigger-chevron" aria-hidden="true">${icon('chevronDown')}</span></button></div><div id="split-group-color-palette" hidden></div></fieldset><fieldset class="layout-fieldset"><legend>Layout <output id="split-group-layout-value">Side by side</output></legend><div id="split-group-layout" class="layout-choices" role="radiogroup" aria-label="Split group layout"><button type="button" class="layout-choice" role="radio" aria-checked="true" data-direction="row" tabindex="0">${icon('splitRight')}<span>Side by side</span></button><button type="button" class="layout-choice" role="radio" aria-checked="false" data-direction="column" tabindex="-1">${icon('splitDown')}<span>Stacked</span></button></div></fieldset><p class="field-hint">↑ / ↓ move between options. ← / → choose a color, adjust palette sliders, or switch layout.</p><div class="dialog-actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Save ${icon('arrow')}</button></div></form></dialog>
-  <dialog id="settings-dialog"><h1>Settings</h1><p class="field-hint">↑ / ↓ move between options. ← / → adjust a slider or toggle.</p><label for="font-size">Terminal font size <output id="font-size-value">${fontSize} px</output></label><input id="font-size" type="range" min="10" max="24" value="${fontSize}"/><label for="app-zoom">App zoom <output id="app-zoom-value">${Math.round(appZoom * 100)}%</output></label><input id="app-zoom" type="range" min="80" max="160" step="10" value="${Math.round(appZoom * 100)}"/><div class="setting-group" id="theme-color-setting"><div class="setting-heading" id="theme-color-heading"><span>Main color</span><output id="theme-color-value">${themeColor === DEFAULT_MAIN_COLOR ? 'Default' : themeColor.toUpperCase()}</output></div><div class="color-trigger-row"><button id="theme-color-trigger" type="button" class="color-palette-trigger" aria-expanded="false" aria-controls="theme-color-palette"><span id="theme-color-dot" class="color-swatch-dot" aria-hidden="true"></span><span class="color-palette-trigger-label">Color palette</span><span id="theme-color-hex" class="color-palette-trigger-hex">${themeColor.toUpperCase()}</span><span class="color-palette-trigger-chevron" aria-hidden="true">${icon('chevronDown')}</span></button><button id="theme-color-reset" type="button" class="color-reset-button" ${themeColor === DEFAULT_MAIN_COLOR ? 'disabled' : ''}>Reset</button></div><div id="theme-color-palette" hidden></div><p class="field-hint">Derived surfaces, borders, and text adapt automatically while preserving tone differences.</p></div><div class="setting-group setting-toggle-group" id="agent-indicators-setting"><div class="setting-toggle-row"><label class="setting-toggle-label" for="agent-indicators" id="agent-indicators-heading">Agent status</label><input id="agent-indicators" class="setting-switch" type="checkbox" switch ${agentIndicatorsEnabled ? 'checked' : ''}/></div><p class="field-hint">Show agy (Gemini), Claude, and Codex icons with thinking spinner, green (just responded), and yellow (needs confirmation) states.</p></div><p class="field-hint">⌘ + / − changes text inside a terminal. Click outside to zoom the whole app. ⌘ 0 resets the selected zoom.</p><div id="settings-shortcuts" class="shortcut-list"><span>Command palette</span><kbd>${formatShortcut('P')}</kbd><span>New workspace</span><kbd>⌘ T</kbd><span>Recover closed terminal</span><kbd>${formatShiftShortcut('T')}</kbd><span>Split right</span><kbd>⌘ D</kbd><span>Split below</span><kbd>⌘ ⇧ D</kbd><span>Close pane</span><kbd>⌘ W</kbd><span>Find in terminal</span><kbd>${formatShortcut('F')}</kbd><span>Toggle sidebar</span><kbd>⌘ B</kbd><span>Switch terminal</span><kbd>⌘ 1–9</kbd><span>Clear scrollback</span><kbd>⌘ K</kbd><span>Zoom in / out</span><kbd>⌘ + / −</kbd><span>Reset zoom</span><kbd>⌘ 0</kbd><span>Settings</span><kbd>⌘ ,</kbd></div><p class="field-hint">Uses your login shell and its existing configuration. Settings stay on this device.</p><div class="dialog-actions"><button class="primary" data-dismiss>Done</button></div></dialog>
-  <dialog id="close-dialog"><h1>Close this terminal?</h1><p>This hides the terminal and keeps its running session recoverable via Recently closed (${formatShiftShortcut('T')}) until you clear it or quit Atelier.</p><div class="dialog-actions"><button data-dismiss>Keep open</button><button id="confirm-close" class="danger">Close terminal</button></div></dialog>
-`;
+app.innerHTML = appMarkup({ fontSize, appZoom, themeColor, agentIndicatorsEnabled });
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const current = () => workspaces.find(workspace => workspace.key === activeWorkspace);
@@ -365,67 +262,6 @@ function setSidebarHidden(hidden: boolean) {
   // Each pane's ResizeObserver refits its terminal and updates the PTY size.
 }
 
-function splitLayoutAt(node: SplitNode | null, targetKey: string, newKey: string, edge: SplitEdge): SplitNode {
-  if (!node) return { type: 'pane', paneKey: newKey };
-  if (node.type === 'pane') {
-    if (node.paneKey !== targetKey) return node;
-    const direction: SplitDirection = edge === 'left' || edge === 'right' ? 'row' : 'column';
-    const before = edge === 'left' || edge === 'top';
-    const leaf: SplitNode = { type: 'pane', paneKey: newKey };
-    return { type: 'split', direction, ratio: 0.5, first: before ? leaf : node, second: before ? node : leaf };
-  }
-  node.first = splitLayoutAt(node.first, targetKey, newKey, edge);
-  node.second = splitLayoutAt(node.second, targetKey, newKey, edge);
-  return node;
-}
-// Root-level placement: the moved pane spans the whole edge of the split.
-function wrapLayout(node: SplitNode | null, newKey: string, edge: SplitEdge): SplitNode {
-  const leaf: SplitNode = { type: 'pane', paneKey: newKey };
-  if (!node) return leaf;
-  const before = edge === 'left' || edge === 'top';
-  const direction: SplitDirection = edge === 'left' || edge === 'right' ? 'row' : 'column';
-  return { type: 'split', direction, ratio: 0.5, first: before ? leaf : node, second: before ? node : leaf };
-}
-function sameLayoutShape(a: SplitNode | null, b: SplitNode | null): boolean {
-  if (!a || !b) return a === b;
-  if (a.type === 'pane') return b.type === 'pane' && a.paneKey === b.paneKey;
-  if (b.type === 'pane') return false;
-  return a.direction === b.direction && sameLayoutShape(a.first, b.first) && sameLayoutShape(a.second, b.second);
-}
-type LayoutRect = { left: number; top: number; width: number; height: number };
-function layoutLeafRect(node: SplitNode, key: string, rect: LayoutRect): LayoutRect | null {
-  if (node.type === 'pane') return node.paneKey === key ? rect : null;
-  const row = node.direction === 'row';
-  const size = (row ? rect.width : rect.height) * node.ratio;
-  const first = row ? { ...rect, width: size } : { ...rect, height: size };
-  const second = row
-    ? { ...rect, left: rect.left + size, width: rect.width - size }
-    : { ...rect, top: rect.top + size, height: rect.height - size };
-  return layoutLeafRect(node.first, key, first) ?? layoutLeafRect(node.second, key, second);
-}
-function removeFromLayout(node: SplitNode | null, paneKey: string): SplitNode | null {
-  if (!node) return null;
-  if (node.type === 'pane') return node.paneKey === paneKey ? null : node;
-  const first = removeFromLayout(node.first, paneKey);
-  const second = removeFromLayout(node.second, paneKey);
-  if (!first) return second;
-  if (!second) return first;
-  node.first = first;
-  node.second = second;
-  return node;
-}
-function layoutPaneOrder(node: SplitNode | null): string[] {
-  if (!node) return [];
-  if (node.type === 'pane') return [node.paneKey];
-  return [...layoutPaneOrder(node.first), ...layoutPaneOrder(node.second)];
-}
-function findParentSplit(node: SplitNode | null, paneKey: string): SplitBranchNode | null {
-  if (!node || node.type === 'pane') return null;
-  if ((node.first.type === 'pane' && node.first.paneKey === paneKey) || (node.second.type === 'pane' && node.second.paneKey === paneKey)) {
-    return node;
-  }
-  return findParentSplit(node.first, paneKey) ?? findParentSplit(node.second, paneKey);
-}
 function activeSplitBranch(workspace: Workspace | undefined, paneKey?: string): SplitBranchNode | null {
   if (!workspace?.layout || workspace.layout.type !== 'split') return null;
   return (paneKey ? findParentSplit(workspace.layout, paneKey) : null) ?? workspace.layout;
@@ -824,23 +660,6 @@ function unsplitTerminal(pane: Pane) {
   selectTerminal(pane.key);
 }
 
-function splitDropEdge(rect: LayoutRect, x: number, y: number): SplitEdge {
-  const nx = (x - (rect.left + rect.width / 2)) / (rect.width / 2 || 1);
-  const ny = (y - (rect.top + rect.height / 2)) / (rect.height / 2 || 1);
-  if (Math.abs(nx) >= Math.abs(ny)) return nx < 0 ? 'left' : 'right';
-  return ny < 0 ? 'top' : 'bottom';
-}
-// Pointer within this band of a split's outer edge places the pane along that whole edge.
-function outerDropEdge(rect: LayoutRect, x: number, y: number): SplitEdge | null {
-  const bandX = Math.min(36, rect.width * 0.12), bandY = Math.min(36, rect.height * 0.12);
-  const distances: [SplitEdge, number, number][] = [
-    ['left', x - rect.left, bandX], ['right', rect.left + rect.width - x, bandX],
-    ['top', y - rect.top, bandY], ['bottom', rect.top + rect.height - y, bandY],
-  ];
-  const hits = distances.filter(([, distance, band]) => distance >= 0 && distance <= band);
-  if (!hits.length) return null;
-  return hits.sort((a, b) => a[1] / a[2] - b[1] / b[2])[0][0];
-}
 const DROP_EDGE_LABELS: Record<SplitEdge, { hint: string; splitTitle: string; moveTitle: string; outerHint: string; outerTitle: string }> = {
   left: { hint: 'Left', splitTitle: 'Split to the left', moveTitle: 'Move to the left', outerHint: 'Far left', outerTitle: 'Place along the left edge' },
   right: { hint: 'Right', splitTitle: 'Split to the right', moveTitle: 'Move to the right', outerHint: 'Far right', outerTitle: 'Place along the right edge' },
@@ -850,7 +669,6 @@ const DROP_EDGE_LABELS: Record<SplitEdge, { hint: string; splitTitle: string; mo
 
 // While dragging, the visible split reflows its real panes into the layout a drop would produce.
 // Terminals are not refit (and PTYs not resized) until the drop commits.
-const FULL_RECT: LayoutRect = { left: 0, top: 0, width: 100, height: 100 };
 function applyLayoutPreview(workspace: Workspace, layout: SplitNode | null) {
   workspace.element.classList.add('layout-preview');
   for (const item of workspace.panes) {
@@ -2215,10 +2033,6 @@ async function split(edge: SplitEdge = 'right', targetPane?: Pane) {
 }
 
 // Popup menus: Split options toolbar menu and right-click Tab context menu.
-const supportsPopover = 'popover' in HTMLElement.prototype;
-const supportsCommandInvoker = 'commandForElement' in HTMLButtonElement.prototype;
-const supportsAnchorPosition = CSS.supports('position-area: block-end') && 'ToggleEvent' in window && 'source' in ToggleEvent.prototype;
-const supportsFocusgroup = 'focusGroup' in HTMLElement.prototype;
 
 const splitMenuTrigger = $<HTMLButtonElement>('#split-menu-button');
 const splitMenuPopover = $<HTMLElement>('#split-menu');
@@ -2235,119 +2049,9 @@ const enterOnOpen = new WeakSet<HTMLElement>();
 let pointerTrigger: HTMLElement | null = null;
 let tabContextTarget: { pane: Pane; owner: Workspace; returnFocus: HTMLElement | null } | undefined;
 
-function isMenuOpen(menu: HTMLElement): boolean {
-  if (supportsPopover) return menu.matches(':popover-open');
-  return menu.classList.contains(':popover-open');
-}
-function openMenuPopover(menu: HTMLElement, source?: HTMLElement) {
-  if (supportsPopover) {
-    try {
-      (menu as HTMLElement & { showPopover: (options?: { source?: HTMLElement }) => void }).showPopover(source ? { source } : undefined);
-    } catch {
-      (menu as HTMLElement & { showPopover: () => void }).showPopover();
-    }
-  } else {
-    menu.classList.add(':popover-open');
-    menu.dispatchEvent(new Event('toggle'));
-  }
-}
-function closeMenuPopover(menu: HTMLElement) {
-  if (!isMenuOpen(menu)) return;
-  if (supportsPopover) {
-    (menu as HTMLElement & { hidePopover: () => void }).hidePopover();
-  } else {
-    menu.classList.remove(':popover-open');
-    menu.dispatchEvent(new Event('toggle'));
-  }
-}
-function anyPopupMenuOpen(): HTMLElement | undefined {
-  return popupMenus.find(isMenuOpen);
-}
-function menuItems(menu: HTMLElement): HTMLButtonElement[] {
-  const group = menu.querySelector<HTMLElement>('[focusgroup~="menu"]');
-  if (!group) return [];
-  return Array.from(group.querySelectorAll<HTMLButtonElement>('button')).filter(
-    item => item.closest('[focusgroup]') === group && !item.hidden && !item.disabled && item.getAttribute('aria-disabled') !== 'true',
-  );
-}
-function positionMenuFallback(menu: HTMLElement, anchor: HTMLElement, alignEnd: boolean) {
-  if (supportsAnchorPosition) {
-    delete menu.dataset.manualPos;
-    return;
-  }
-  menu.dataset.manualPos = '';
-  const scale = desktop ? 1 : appliedAppZoom;
-  const anchorRect = anchor.getBoundingClientRect();
-  const menuRect = menu.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const gap = 4;
-  let left = alignEnd ? anchorRect.right - menuRect.width : anchorRect.left;
-  let top = anchorRect.bottom + gap;
-  if (top + menuRect.height > vh - 8 && anchorRect.top - menuRect.height - gap >= 8) {
-    top = anchorRect.top - menuRect.height - gap;
-  }
-  left = Math.max(8, Math.min(left, vw - menuRect.width - 8));
-  top = Math.max(8, Math.min(top, vh - menuRect.height - 8));
-  menu.style.left = `${left / scale}px`;
-  menu.style.top = `${top / scale}px`;
-}
+const anyPopupMenuOpen = () => findOpenMenu(popupMenus);
 
-// Fallback when Invoker Commands (commandfor/command) are not supported.
-if (!supportsCommandInvoker) {
-  for (const [menu, trigger] of menuTriggers) {
-    trigger.setAttribute('popovertarget', menu.id);
-    if (!supportsPopover) {
-      trigger.addEventListener('click', () => {
-        if (isMenuOpen(menu)) closeMenuPopover(menu);
-        else openMenuPopover(menu, trigger);
-      });
-    }
-  }
-}
-
-// Fallback when native focusgroup is unsupported (Safari/WebKit, Firefox).
-if (!supportsFocusgroup) {
-  for (const menu of popupMenus) {
-    const group = menu.querySelector<HTMLElement>('[focusgroup~="menu"]');
-    if (!group) continue;
-    group.setAttribute('role', 'menu');
-    group.querySelectorAll<HTMLButtonElement>('button:not([role])').forEach(item => {
-      item.setAttribute('role', 'menuitem');
-    });
-    group.addEventListener('keydown', event => {
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-      const items = menuItems(menu);
-      if (!items.length) return;
-      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-      const next = event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? items.length - 1
-          : idx < 0
-            ? (event.key === 'ArrowUp' ? items.length - 1 : 0)
-            : (idx + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      items[next]?.focus({ preventScroll: true });
-    }, true);
-  }
-} else {
-  // Home/End and initial container entry supplement native focusgroup.
-  for (const menu of popupMenus) {
-    const group = menu.querySelector<HTMLElement>('[focusgroup~="menu"]');
-    group?.addEventListener('keydown', event => {
-      if (!['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
-      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && document.activeElement !== group) return;
-      const items = menuItems(menu);
-      if (!items.length) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const target = (event.key === 'End' || event.key === 'ArrowUp') ? items[items.length - 1] : items[0];
-      target?.focus({ preventScroll: true });
-    }, true);
-  }
-}
+installMenuKeyboard(popupMenus, menuTriggers);
 
 for (const [menu, trigger] of menuTriggers) {
   trigger.addEventListener('pointerdown', () => { pointerTrigger = trigger; });
@@ -2383,7 +2087,7 @@ for (const [menu, trigger] of menuTriggers) {
           }
         }
       }
-      positionMenuFallback(menu, trigger, true);
+      positionMenuFallback(menu, trigger, true, desktop ? 1 : appliedAppZoom);
       if (enterOnOpen.has(menu)) {
         enterOnOpen.delete(menu);
         menuItems(menu)[0]?.focus({ preventScroll: true });
@@ -2432,7 +2136,7 @@ function openTabContextMenu(event: MouseEvent, pane: Pane) {
 tabContextMenu.addEventListener('toggle', () => {
   const open = isMenuOpen(tabContextMenu);
   if (open) {
-    positionMenuFallback(tabContextMenu, tabMenuAnchor, false);
+    positionMenuFallback(tabContextMenu, tabMenuAnchor, false, desktop ? 1 : appliedAppZoom);
     if (enterOnOpen.has(tabContextMenu)) {
       enterOnOpen.delete(tabContextMenu);
       menuItems(tabContextMenu)[0]?.focus({ preventScroll: true });
@@ -2451,36 +2155,7 @@ tabContextMenu.addEventListener('toggle', () => {
   }
 });
 
-for (const menu of popupMenus) {
-  menu.addEventListener('pointermove', event => {
-    const item = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
-    if (!item || item.disabled || item.hidden) return;
-    const hit = document.elementFromPoint(event.clientX, event.clientY);
-    if (!hit || !item.contains(hit)) return;
-    if (document.activeElement !== item) item.focus({ preventScroll: true });
-  });
-  menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenuPopover(menu);
-      menuTriggers.get(menu)?.focus({ preventScroll: true });
-      return;
-    }
-    if (event.key === 'Tab') {
-      closeMenuPopover(menu);
-    }
-  });
-}
-
-document.addEventListener('focusin', event => {
-  const openMenu = anyPopupMenuOpen();
-  if (!openMenu) return;
-  const target = event.target instanceof Node ? event.target : null;
-  const trigger = menuTriggers.get(openMenu);
-  if (target && (openMenu.contains(target) || trigger?.contains(target))) return;
-  closeMenuPopover(openMenu);
-});
+installMenuDismissal(popupMenus, menuTriggers);
 
 splitMenuPopover.addEventListener('click', event => {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-menu-action]') : null;
