@@ -273,11 +273,8 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .top-tab.drop-after { border-right-color: var(--text-strong); }
 .pane { position: relative; }
 /* Shows the exact area the dragged terminal will occupy after the drop. */
-.split-drop-preview { position: fixed; z-index: 90; pointer-events: none; box-sizing: border-box; background: var(--drag-tint); border: 1px solid var(--muted); border-radius: var(--radius); }
+.split-drop-preview { position: absolute; z-index: 6; pointer-events: none; background: var(--drag-tint); border: 1px solid var(--muted); }
 .split-drop-preview[hidden] { display: none; }
-@media (prefers-reduced-motion: no-preference) {
-  .split-drop-preview { transition: left .09s ease-out, top .09s ease-out, width .09s ease-out, height .09s ease-out; }
-}
 
 .terminal-group { display: block; color: var(--text-subtle); font-size: 9px; margin-top: 3px; }
 .terminal-group:empty { display: none; }
@@ -1196,4 +1193,18 @@ input[type="checkbox"][switch].setting-switch.switch-fallback:checked::after {
     border-color: Highlight;
     background: Highlight;
   }
+}
+
+/* Live split preview while dragging: real panes reflow into the layout the drop would produce. */
+.workspace-panes.layout-preview .split-branch { display: contents; }
+.workspace-panes.layout-preview .resize-handle { display: none; }
+.workspace-panes.layout-preview .pane.pane { position: absolute; overflow: hidden; border: 0; }
+.workspace-panes.layout-preview .pane.preview-edge-right { border-right: 1px solid var(--line); }
+.workspace-panes.layout-preview .pane.preview-edge-bottom { border-bottom: 1px solid var(--line); }
+.workspace-panes[data-group-color].layout-preview .pane.preview-edge-right { border-right-color: var(--group-border); }
+.workspace-panes[data-group-color].layout-preview .pane.preview-edge-bottom { border-bottom-color: var(--group-border); }
+.workspace-panes.layout-preview .pane.preview-hidden { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-panes.layout-preview .pane,
+  .workspace-panes.layout-preview .split-drop-preview { transition: left .14s ease-out, top .14s ease-out, width .14s ease-out, height .14s ease-out; }
 }

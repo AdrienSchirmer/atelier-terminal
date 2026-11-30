@@ -824,18 +824,18 @@ function unsplitTerminal(pane: Pane) {
   selectTerminal(pane.key);
 }
 
-function splitDropEdge(rect: DOMRect, x: number, y: number): SplitEdge {
+function splitDropEdge(rect: LayoutRect, x: number, y: number): SplitEdge {
   const nx = (x - (rect.left + rect.width / 2)) / (rect.width / 2 || 1);
   const ny = (y - (rect.top + rect.height / 2)) / (rect.height / 2 || 1);
   if (Math.abs(nx) >= Math.abs(ny)) return nx < 0 ? 'left' : 'right';
   return ny < 0 ? 'top' : 'bottom';
 }
 // Pointer within this band of a split's outer edge places the pane along that whole edge.
-function outerDropEdge(rect: DOMRect, x: number, y: number): SplitEdge | null {
+function outerDropEdge(rect: LayoutRect, x: number, y: number): SplitEdge | null {
   const bandX = Math.min(36, rect.width * 0.12), bandY = Math.min(36, rect.height * 0.12);
   const distances: [SplitEdge, number, number][] = [
-    ['left', x - rect.left, bandX], ['right', rect.right - x, bandX],
-    ['top', y - rect.top, bandY], ['bottom', rect.bottom - y, bandY],
+    ['left', x - rect.left, bandX], ['right', rect.left + rect.width - x, bandX],
+    ['top', y - rect.top, bandY], ['bottom', rect.top + rect.height - y, bandY],
   ];
   const hits = distances.filter(([, distance, band]) => distance >= 0 && distance <= band);
   if (!hits.length) return null;
@@ -847,6 +847,32 @@ const DROP_EDGE_LABELS: Record<SplitEdge, { hint: string; splitTitle: string; mo
   top: { hint: 'Above', splitTitle: 'Split above', moveTitle: 'Move above', outerHint: 'Top', outerTitle: 'Place along the top edge' },
   bottom: { hint: 'Below', splitTitle: 'Split below', moveTitle: 'Move below', outerHint: 'Bottom', outerTitle: 'Place along the bottom edge' },
 };
+
+// While dragging, the visible split reflows its real panes into the layout a drop would produce.
+// Terminals are not refit (and PTYs not resized) until the drop commits.
+const FULL_RECT: LayoutRect = { left: 0, top: 0, width: 100, height: 100 };
+function applyLayoutPreview(workspace: Workspace, layout: SplitNode | null) {
+  workspace.element.classList.add('layout-preview');
+  for (const item of workspace.panes) {
+    const rect = layout ? layoutLeafRect(layout, item.key, FULL_RECT) : null;
+    item.element.classList.toggle('preview-hidden', !rect);
+    if (!rect) continue;
+    const style = item.element.style;
+    style.left = `${rect.left}%`;
+    style.top = `${rect.top}%`;
+    style.width = `${rect.width}%`;
+    style.height = `${rect.height}%`;
+    item.element.classList.toggle('preview-edge-right', rect.left + rect.width < 99.9);
+    item.element.classList.toggle('preview-edge-bottom', rect.top + rect.height < 99.9);
+  }
+}
+function clearLayoutPreview(workspace: Workspace) {
+  workspace.element.classList.remove('layout-preview');
+  for (const item of workspace.panes) {
+    item.element.classList.remove('preview-hidden', 'preview-edge-right', 'preview-edge-bottom');
+    for (const prop of ['left', 'top', 'width', 'height']) item.element.style.removeProperty(prop);
+  }
+}
 
 let suppressDragClick = false;
 document.addEventListener('click', event => {
@@ -866,6 +892,8 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
     let detachZone: HTMLElement | undefined;
     let marked: HTMLElement | undefined;
     let preview: HTMLElement | undefined;
+    let stage: Workspace | undefined;
+    let stageBounds: LayoutRect = FULL_RECT;
     let drop: { key: string; before?: boolean; plan?: SplitDropPlan; kind: 'order' | 'split' | 'unsplit' } | undefined;
     // Keep the source node stable from press to release, even during shell updates.
     draggingTerminal = true;
@@ -882,13 +910,14 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
       clearMark(); drop = undefined;
       const hit = document.elementFromPoint(x, y);
       const item = hit?.closest<HTMLElement>('[data-tab-key]');
-      const element = hit?.closest<HTMLElement>('.pane');
       let message = 'Drop on a terminal edge to split';
       let hint = '';
       let landing: LayoutRect | null = null;
+      let previewLayout = stage?.layout ?? null;
       const emptyNavigation = hit === $('#sidebar') || hit?.classList.contains('titlebar-drag-space');
       if (detachZone && (hit?.closest('.unsplit-drop-zone') || emptyNavigation)) {
         drop = { key: pane.key, kind: 'unsplit' };
+        if (stage?.panes.includes(pane)) previewLayout = removeFromLayout(stage.layout ? structuredClone(stage.layout) : null, pane.key);
         marked = detachZone; detachZone.classList.add('detach-target');
         message = 'Separate terminal';
         hint = 'Unsplit';
@@ -900,41 +929,47 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
         const owner = workspaces.find(w => w.panes.includes(pane));
         const sameGroup = owner?.panes.some(p => p.key === item.dataset.tabKey);
         message = !sameGroup && owner && owner.panes.length > 1 ? 'Move split group' : 'Reorder terminal';
-      } else if (element) {
-        const owner = workspaces.find(item => item.panes.some(p => p.element === element));
-        const target = owner?.panes.find(p => p.element === element);
-        const sameSplit = !!owner?.panes.includes(pane);
-        if (!owner || !target) {
-          message = 'Drop on a terminal edge to split';
+      } else if (stage && hit?.closest('.workspace-panes') === stage.element) {
+        const owner = stage;
+        const sameSplit = owner.panes.includes(pane);
+        // Hit-test against the layout without the dragged pane, captured at drag start, so
+        // the live reflow never moves the targets out from under the pointer.
+        const base = sameSplit ? removeFromLayout(owner.layout ? structuredClone(owner.layout) : null, pane.key) : owner.layout;
+        const targetKey = layoutPaneOrder(base).find(key => {
+          const rect = base && layoutLeafRect(base, key, stageBounds);
+          return rect && x >= rect.left && x <= rect.left + rect.width && y >= rect.top && y <= rect.top + rect.height;
+        });
+        const targetRect = base && targetKey ? layoutLeafRect(base, targetKey, stageBounds) : null;
+        if (!targetKey || !targetRect) {
+          message = sameSplit && owner.panes.length === 1 ? 'Already here' : 'Drop on a terminal edge to split';
         } else if (!sameSplit && owner.panes.length >= 4) {
           message = 'Split is full';
           hint = 'Full';
         } else {
-          const bounds = owner.element.getBoundingClientRect();
           // Outer edges only differ from pane edges when other panes would remain beside the target.
-          const outer = owner.panes.length - (sameSplit ? 1 : 0) > 1 ? outerDropEdge(bounds, x, y) : null;
-          const edge = outer ?? splitDropEdge(element.getBoundingClientRect(), x, y);
-          const plan = outer
-            ? planSplitDrop(pane, owner, outer)
-            : target === pane ? null : planSplitDrop(pane, owner, edge, target.key);
+          const outer = owner.panes.length - (sameSplit ? 1 : 0) > 1 ? outerDropEdge(stageBounds, x, y) : null;
+          const edge = outer ?? splitDropEdge(targetRect, x, y);
+          const plan = outer ? planSplitDrop(pane, owner, outer) : planSplitDrop(pane, owner, edge, targetKey);
           if (!plan) {
             message = 'Already here';
           } else {
-            drop = { key: target.key, plan, kind: 'split' };
+            drop = { key: targetKey, plan, kind: 'split' };
             const copy = DROP_EDGE_LABELS[edge];
             message = outer ? copy.outerTitle : sameSplit ? copy.moveTitle : copy.splitTitle;
             hint = outer ? copy.outerHint : copy.hint;
-            landing = layoutLeafRect(plan.layout, pane.key, { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height });
+            previewLayout = plan.layout;
+            landing = layoutLeafRect(plan.layout, pane.key, FULL_RECT);
           }
         }
       }
+      if (stage) applyLayoutPreview(stage, previewLayout);
       if (preview) {
         preview.hidden = !landing;
         if (landing) {
-          preview.style.left = `${landing.left / scale}px`;
-          preview.style.top = `${landing.top / scale}px`;
-          preview.style.width = `${landing.width / scale}px`;
-          preview.style.height = `${landing.height / scale}px`;
+          preview.style.left = `${landing.left}%`;
+          preview.style.top = `${landing.top}%`;
+          preview.style.width = `${landing.width}%`;
+          preview.style.height = `${landing.height}%`;
         }
       }
       ghost.title = message;
@@ -962,7 +997,16 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
       preview.className = 'split-drop-preview';
       preview.setAttribute('aria-hidden', 'true');
       preview.hidden = true;
-      document.body.append(preview, ghost);
+      document.body.append(ghost);
+      stage = current();
+      if (stage?.layout && !stage.element.hidden) {
+        const bounds = stage.element.getBoundingClientRect();
+        stageBounds = { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
+        stage.element.append(preview);
+        applyLayoutPreview(stage, stage.layout);
+      } else {
+        stage = undefined;
+      }
       const owner = workspaces.find(item => item.panes.includes(pane));
       if (owner && owner.panes.length > 1) {
         detachZone = document.createElement('div');
@@ -987,6 +1031,7 @@ function installTerminalDrag(handle: HTMLElement, pane: Pane, options?: { ignore
       if (commit && started) paint();
       const result = drop;
       clearMark(); ghost?.remove(); preview?.remove(); detachZone?.remove();
+      if (stage) clearLayoutPreview(stage);
       pane.element.classList.remove('dragging-pane');
       for (const tabEl of sourceTabs()) tabEl.classList.remove('dragging-tab');
       document.body.classList.remove('terminal-dragging');
@@ -1217,7 +1262,7 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
     ? splitOptions.paneKey
     : crypto.randomUUID();
   const pane: Pane = { key: paneKey, tabName: splitOptions?.tabName?.trim() || nextDefaultTerminalName(), rehome: owner => { workspace = owner; }, terminal, fit, search, element, observer: new ResizeObserver(() => {
-    if (!pane.disposed && !pane.parked && !workspace.element.hidden) { fit.fit(); if (activePane() === pane) updateChrome(); }
+    if (!pane.disposed && !pane.parked && !workspace.element.hidden && !workspace.element.classList.contains('layout-preview')) { fit.fit(); if (activePane() === pane) updateChrome(); }
   }), status: desktop ? 'starting' : 'preview', title: 'shell', cwd, agentState: 'active', agentTracker: createAgentTracker(), disposed: false, parked: false, ready: Promise.resolve() };
   const targetKey = splitOptions?.targetKey && workspace.panes.some(item => item.key === splitOptions.targetKey)
     ? splitOptions.targetKey
