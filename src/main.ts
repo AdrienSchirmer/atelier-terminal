@@ -62,6 +62,13 @@ import {
   type SplitNode,
 } from './layout';
 import { desktop, formatShiftShortcut, formatShortcut, hasPrimaryModifier } from './platform';
+import {
+  parseSavedSession,
+  readRestoreEnabled,
+  RESTORE_SESSION_KEY,
+  SAVED_SESSION_KEY,
+  type SavedSession,
+} from './session-restore';
 import type { ClosedTerminal, Pane, SessionInfo, SessionState, SplitColorValue, TerminalEvent, Workspace } from './types';
 
 const workspaces: Workspace[] = [];
@@ -81,6 +88,10 @@ const THEME_COLOR_KEY = 'atelier.themeColor';
 const AGENT_INDICATORS_KEY = 'atelier.agentIndicators';
 let sidebarHidden = localStorage.getItem(SIDEBAR_HIDDEN_KEY) === 'true';
 let agentIndicatorsEnabled = localStorage.getItem(AGENT_INDICATORS_KEY) !== 'false';
+let restoreSessionEnabled = readRestoreEnabled();
+let lastSavedSession = '';
+let sessionSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let restoringSession = false;
 let lastFocusedPaneKey = '';
 let appZoom = Math.min(1.6, Math.max(0.8, Number(localStorage.getItem(APP_ZOOM_KEY)) || 1));
 let appliedAppZoom = 1;
@@ -94,7 +105,7 @@ applyTerminalThemeToRoot(currentTheme);
 let toastTimer: ReturnType<typeof setTimeout>;
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML = appMarkup({ fontSize, appZoom, themeColor, agentIndicatorsEnabled });
+app.innerHTML = appMarkup({ fontSize, appZoom, themeColor, agentIndicatorsEnabled, restoreSessionEnabled });
 
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const current = () => workspaces.find(workspace => workspace.key === activeWorkspace);
@@ -300,10 +311,12 @@ function renderWorkspaceLayout(workspace: Workspace) {
         const minimum = Math.min(0.4, (axis === 'x' ? 140 : 90) * appliedAppZoom / size);
         node.ratio = Math.max(minimum, Math.min(1 - minimum, offset / size));
         branch.style.setProperty('--split-ratio', `${node.ratio * 100}%`);
+        scheduleSessionSave();
       },
       () => {
         node.ratio = 0.5;
         branch.style.setProperty('--split-ratio', '50%');
+        scheduleSessionSave();
       },
     );
     branch.append(firstEl, secondEl, handle);
@@ -511,6 +524,7 @@ function navigationGroup(parent: HTMLElement, owner: Workspace, groups: Map<stri
 }
 
 function renderSidebar() {
+  scheduleSessionSave();
   const tabs = $('#top-tabs');
   const focusedTab = document.activeElement instanceof HTMLElement && tabs.contains(document.activeElement) ? document.activeElement.dataset.tabKey : undefined;
   const focusedTopGroup = document.activeElement instanceof HTMLElement && tabs.contains(document.activeElement) ? document.activeElement.dataset.groupKey : undefined;
@@ -1033,7 +1047,7 @@ async function terminateAndDisposePane(pane: Pane) {
   }
 }
 
-function createWorkspace(name?: string, cwd = '~', options?: { workspaceKey?: string; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string }) {
+function createWorkspace(name?: string, cwd = '~', options?: { workspaceKey?: string; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string; fallbackCwd?: string }) {
   const element = document.createElement('div');
   element.className = 'workspace-panes';
   const reuseKey = options?.workspaceKey && !workspaces.some(item => item.key === options.workspaceKey)
@@ -1051,6 +1065,7 @@ function createWorkspace(name?: string, cwd = '~', options?: { workspaceKey?: st
     tabName: resolvedName,
     orderIndex: options?.orderIndex,
     transcript: options?.transcript,
+    fallbackCwd: options?.fallbackCwd,
   });
   selectWorkspace(workspace.key);
 }
@@ -1061,7 +1076,7 @@ async function createWorkspaceFromActive() {
   createWorkspace(undefined, activePane()?.cwd || '~');
 }
 
-function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { targetKey?: string; edge: SplitEdge; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string }) {
+function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { targetKey?: string; edge: SplitEdge; paneKey?: string; tabName?: string; orderIndex?: number; transcript?: string; fallbackCwd?: string }) {
   if (workspace.panes.length >= 4) return;
   const element = document.createElement('article');
   element.className = 'pane';
@@ -1245,7 +1260,14 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
         }
       }
     };
-    pane.ready = invoke<SessionInfo>('create_session', { rows: terminal.rows, cols: terminal.cols, cwd, onEvent }).then(async info => {
+    const startSession = (dir: string) => invoke<SessionInfo>('create_session', { rows: terminal.rows, cols: terminal.cols, cwd: dir, onEvent });
+    const fallbackCwd = splitOptions?.fallbackCwd;
+    pane.ready = startSession(cwd).catch(error => {
+      // A restored folder may have been removed since the last launch.
+      if (!fallbackCwd || fallbackCwd === cwd || !String(error).startsWith('Folder does not exist')) throw error;
+      terminal.writeln('\x1b[90mSaved folder no longer exists · opened your home folder instead.\x1b[0m');
+      return startSession(fallbackCwd);
+    }).then(async info => {
       if (pane.disposed) { await invoke('close_session', { id: info.id }); return; }
       pane.info = info;
       pane.cwd = info.cwd;
@@ -1345,6 +1367,7 @@ function isLastOpenPane(workspace: Workspace, pane: Pane): boolean {
 
 async function quitApp() {
   activeWorkspace = '';
+  saveSessionNow();
   $('#search-bar').hidden = true;
   if (desktop) {
     const parked = recentlyClosed.splice(0, recentlyClosed.length);
@@ -1664,7 +1687,7 @@ function openWorkspaceDialog() {
     });
   }
 }
-function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'agent-indicators' | 'shortcuts') {
+function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'agent-indicators' | 'restore-session' | 'shortcuts') {
   const dialog = $<HTMLDialogElement>('#settings-dialog');
   dialog.querySelectorAll('.setting-target').forEach(element => element.classList.remove('setting-target'));
   setThemePaletteOpen(target === 'theme-color');
@@ -1684,6 +1707,10 @@ function openSettings(target?: 'font-size' | 'app-zoom' | 'theme-color' | 'agent
     const toggle = $<HTMLInputElement>('#agent-indicators');
     toggle.focus();
     $('#agent-indicators-setting').scrollIntoView({ block: 'nearest' });
+  } else if (target === 'restore-session') {
+    $('#restore-session-heading').classList.add('setting-target');
+    $<HTMLInputElement>('#restore-session').focus();
+    $('#restore-session-setting').scrollIntoView({ block: 'nearest' });
   } else if (target === 'shortcuts') {
     const shortcuts = $('#settings-shortcuts');
     shortcuts.classList.add('setting-target');
@@ -1924,6 +1951,19 @@ function paletteItems(): PaletteItem[] {
       action: () => {
         setAgentIndicatorsEnabled(!agentIndicatorsEnabled);
         toast(agentIndicatorsEnabled ? 'Agent status indicators enabled.' : 'Agent status indicators disabled.');
+        focusTerminal();
+      },
+    },
+    {
+      id: 'setting:toggle-restore-session',
+      category: 'Settings',
+      title: restoreSessionEnabled ? 'Disable restoring terminals on launch' : 'Enable restoring terminals on launch',
+      subtitle: `${restoreSessionEnabled ? 'Enabled' : 'Disabled'} · Reopen terminals, splits, names, and folders next time`,
+      icon: 'restore',
+      keywords: ['settings', 'preferences', 'restore', 'session', 'layout', 'launch', 'startup', 'reopen', 'remember', 'persist', 'save'],
+      action: () => {
+        setRestoreSessionEnabled(!restoreSessionEnabled);
+        toast(restoreSessionEnabled ? 'Terminals will be restored on next launch.' : 'Terminals will not be restored on launch.');
         focusTerminal();
       },
     },
@@ -2679,6 +2719,32 @@ agentIndicatorsToggle.addEventListener('change', () => {
   setAgentIndicatorsEnabled(agentIndicatorsToggle.checked);
 });
 
+const restoreSessionToggle = $<HTMLInputElement>('#restore-session');
+if (!supportsNativeSwitch) {
+  restoreSessionToggle.classList.add('switch-fallback');
+  restoreSessionToggle.setAttribute('role', 'switch');
+}
+function syncRestoreSessionToggle() {
+  restoreSessionToggle.checked = restoreSessionEnabled;
+  if (!supportsNativeSwitch) restoreSessionToggle.setAttribute('aria-checked', String(restoreSessionEnabled));
+}
+function setRestoreSessionEnabled(enabled: boolean) {
+  restoreSessionEnabled = enabled;
+  localStorage.setItem(RESTORE_SESSION_KEY, String(enabled));
+  syncRestoreSessionToggle();
+  if (enabled) saveSessionNow();
+  else {
+    // Turning restore off forgets the saved layout immediately.
+    clearTimeout(sessionSaveTimer);
+    localStorage.removeItem(SAVED_SESSION_KEY);
+    lastSavedSession = '';
+  }
+}
+syncRestoreSessionToggle();
+restoreSessionToggle.addEventListener('change', () => {
+  setRestoreSessionEnabled(restoreSessionToggle.checked);
+});
+
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dismiss]')) button.onclick = () => {
   const dialog = button.closest('dialog')!;
   dialog.close();
@@ -2728,18 +2794,23 @@ settingsDialog.addEventListener('keydown', event => {
     (active === themeColorTrigger ? themeColorReset : themeColorTrigger).focus();
     return;
   }
-  if (active === agentIndicatorsToggle) {
+  const settingSwitch = active === agentIndicatorsToggle
+    ? { enabled: agentIndicatorsEnabled, set: setAgentIndicatorsEnabled }
+    : active === restoreSessionToggle
+      ? { enabled: restoreSessionEnabled, set: setRestoreSessionEnabled }
+      : undefined;
+  if (settingSwitch) {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       event.stopPropagation();
       const next = event.key === 'ArrowRight';
-      if (agentIndicatorsEnabled !== next) setAgentIndicatorsEnabled(next);
+      if (settingSwitch.enabled !== next) settingSwitch.set(next);
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) setAgentIndicatorsEnabled(!agentIndicatorsEnabled);
+      if (!event.repeat) settingSwitch.set(!settingSwitch.enabled);
     }
   }
 });
@@ -2944,8 +3015,86 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function sessionSnapshot(): SavedSession {
+  return {
+    version: 1,
+    activeWorkspace,
+    terminalOrder: [...terminalOrder],
+    workspaces: workspaces
+      .filter(workspace => workspace.layout && workspace.panes.length)
+      .map(workspace => ({
+        key: workspace.key,
+        activePane: workspace.activePane,
+        layout: workspace.layout!,
+        panes: workspace.panes.map(pane => ({ key: pane.key, tabName: pane.tabName, cwd: pane.cwd || workspace.cwd || '~' })),
+        groupName: workspace.groupName,
+        groupColor: workspace.groupColor,
+      })),
+  };
+}
+function saveSessionNow() {
+  clearTimeout(sessionSaveTimer);
+  if (!restoreSessionEnabled || restoringSession) return;
+  const snapshot = sessionSnapshot();
+  // Closing every terminal starts the next launch fresh.
+  if (!snapshot.workspaces.length) {
+    localStorage.removeItem(SAVED_SESSION_KEY);
+    lastSavedSession = '';
+    return;
+  }
+  const json = JSON.stringify(snapshot);
+  if (json === lastSavedSession) return;
+  try {
+    localStorage.setItem(SAVED_SESSION_KEY, json);
+    lastSavedSession = json;
+  } catch { /* Storage full or unavailable: skip silently; the app keeps working. */ }
+}
+function scheduleSessionSave() {
+  if (!restoreSessionEnabled || restoringSession) return;
+  clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = setTimeout(saveSessionNow, 800);
+}
+window.addEventListener('pagehide', saveSessionNow);
+
+// Recreates saved workspaces with fresh shells in their last folders; returns false if nothing usable was saved.
+function restoreSavedSession(): boolean {
+  const saved = parseSavedSession(localStorage.getItem(SAVED_SESSION_KEY));
+  if (!saved) return false;
+  restoringSession = true;
+  try {
+    for (const item of saved.workspaces) {
+      const [first, ...rest] = item.panes;
+      createWorkspace(first.tabName, first.cwd, { workspaceKey: item.key, paneKey: first.key, tabName: first.tabName, fallbackCwd: '~' });
+      const workspace = workspaces[workspaces.length - 1];
+      for (const pane of rest) addPane(workspace, pane.cwd, { edge: 'right', paneKey: pane.key, tabName: pane.tabName, fallbackCwd: '~' });
+      const keys = new Set(workspace.panes.map(pane => pane.key));
+      if (workspace.panes.length === item.panes.length && item.panes.every(pane => keys.has(pane.key))) {
+        workspace.layout = item.layout;
+        syncWorkspacePaneOrder(workspace);
+        renderWorkspaceLayout(workspace);
+      }
+      if (workspace.panes.length > 1) {
+        workspace.groupName = item.groupName;
+        workspace.groupColor = isPresetSplitColor(item.groupColor) || isCustomSplitColor(item.groupColor) ? item.groupColor : undefined;
+      }
+      syncWorkspaceGroupState(workspace);
+      if (keys.has(item.activePane)) workspace.activePane = item.activePane;
+    }
+    const known = saved.terminalOrder.filter(key => terminalOrder.includes(key));
+    const remaining = terminalOrder.filter(key => !known.includes(key));
+    terminalOrder.splice(0, terminalOrder.length, ...known, ...remaining);
+    normalizeTerminalOrder();
+  } finally {
+    restoringSession = false;
+  }
+  const target = workspaces.find(workspace => workspace.key === saved.activeWorkspace) ?? workspaces[0];
+  if (!target) return false;
+  selectWorkspace(target.key);
+  return true;
+}
+
 setSidebarHidden(sidebarHidden);
-createWorkspace(undefined, '~');
+if (!(restoreSessionEnabled && restoreSavedSession())) createWorkspace(undefined, '~');
 if (appZoom !== 1) setAppZoom(appZoom);
 
 // Lightweight 1s agent activity tick (handles thinking -> responded transitions)
