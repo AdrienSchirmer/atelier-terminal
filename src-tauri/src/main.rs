@@ -1289,8 +1289,6 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn detects_agent_process_in_real_pty_subtree() {
-        use std::os::unix::fs::PermissionsExt;
-
         let sessions = Sessions::default();
         let (tx, rx) = mpsc::channel();
         let info = start_session(
@@ -1304,18 +1302,32 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("atelier-agent-test-{}", info.id));
         std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("claude");
+        // Build a real executable named `claude` so it is detected by its process name,
+        // independent of how the host's `/bin/sh` re-execs shebang scripts or exposes argv.
+        // (Copies of signed system binaries such as `sleep` are killed on macOS.) `cc` is
+        // always present where Rust links on macOS and Linux.
+        let agent = dir.join("claude");
+        let source = dir.join("agent.c");
         std::fs::write(
-            &script,
-            "#!/bin/sh\nprintf 'ATELIER_AGENT_UP\\n'\nsleep 10\n",
+            &source,
+            "#include <unistd.h>\nint main(void) { sleep(10); return 0; }\n",
         )
         .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let status = std::process::Command::new("cc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&agent)
+            .status()
+            .expect("run cc");
+        assert!(status.success(), "cc failed to build the test agent");
 
         {
             let mut map = sessions.0.lock().unwrap();
             let session = map.get_mut(&info.id).unwrap();
-            let cmd = format!("'{}'\n", script.to_string_lossy());
+            let cmd = format!(
+                "printf 'ATELIER_AGENT_%s\\n' UP; '{}' 10\n",
+                agent.to_string_lossy()
+            );
             session.writer.write_all(cmd.as_bytes()).unwrap();
             session.writer.flush().unwrap();
         }
