@@ -33,6 +33,8 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 - ANSI colors, Unicode, scrollback, interactive CLI programs, resizing, and Ctrl+C.
 - App-wide command palette (⌘ P / Ctrl+P on non-macOS, or the top-bar search button) to switch open terminals by name, recover recently closed terminals, create terminals, and jump to settings.
 - Recover recently closed terminals during the current session with ⌘ ⇧ T (Ctrl+Shift+T on non-macOS), the top-bar Recently closed menu, the tab right-click menu, or the command palette—keeping live closed sessions parked so recovery restores the exact running shell or CLI (such as coding agents, editors, or interactive TUIs), current folder, scroll position, history, name, and split placement without restarting, and falling back to a transcript snapshot plus fresh shell in its last folder if the process has already exited. Use **Clear recently closed** (or quit Atelier) to end parked live sessions.
+- **Archived** terminals at the bottom of the sidebar: every closed terminal is saved (name, folder, agent, and scrollback) and survives restarts. Open the archive to search it, restore a terminal (its saved output plus a fresh shell in its folder, or the live session itself while it is still parked in Recently closed), remove entries, or clear it.
+- A row of installed coding-agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) above **Archived**. Hover or arrow to an icon to see the usage those CLIs record locally.
 - In-terminal output search (⌘ F / Ctrl+F on non-macOS, or each terminal pane’s search button) and native copy/paste.
 - A hideable sidebar, separate terminal-text and app zoom settings, a customizable main terminal color (with automatically derived surfaces, borders, and text tones), optional coding-agent status indicators for `agy` (Gemini), `claude`, and `codex`, and an optional **Restore terminals on launch** setting, all saved locally.
 - Keyboard navigation across workspaces, sidebar actions, toolbar actions, and pane controls.
@@ -66,6 +68,10 @@ Click empty space outside the input to anchor navigation at the active workspace
 
 In the **command palette** (⌘ P / Ctrl+P on non-macOS), type to filter open terminals by name, create new terminals or splits, and jump directly to specific settings (such as Terminal font size, App zoom, Main color, sidebar visibility, or Keyboard shortcuts). Up/Down move through matches with wrap-around; Enter activates the highlighted result; Escape, clicking outside, or pressing ⌘ P again dismisses the palette and restores focus.
 
+The sidebar footer's agent icons and **Archived** button are part of the same arrow order. Focusing an agent icon with the keyboard shows its usage card (as hovering does); Enter re-reads its usage. Enter on **Archived** opens the archive.
+
+In **Archived terminals**, type to filter by name, folder, or agent. Up/Down move through entries with wrap-around; Enter restores the highlighted terminal; ⌘ Delete (Backspace) removes it while the search field is empty (otherwise it edits text normally). **Clear archive** (reachable with Tab) asks for a second press before deleting everything. Escape, clicking outside, or the close button dismisses and restores focus.
+
 In **New workspace**, Up/Down cycle between Name, Starting folder, Cancel, and Create workspace without changing text. Left/Right edit text normally. Enter activates the focused button or submits from a field; Escape cancels. Custom workspace names are used as-is and must be unique among open terminals.
 
 In **Rename terminal** (right-click any sidebar tab, top tab, or terminal pane header bar, or run **Rename terminal…** in the command palette), Up/Down cycle between Name, Cancel, and Rename without changing text, Left/Right edit text in Name or switch between Cancel and Rename, Enter submits or activates the focused button, and Escape or clicking outside cancels. Names must be unique among open terminals.
@@ -94,6 +100,17 @@ Disabling **Agent status** restores the standard terminal icon everywhere and tu
 
 These states are inferred from process activity and terminal output. For exact states, you can optionally add lifecycle hooks to Claude Code (and a `notify` command to Codex) that report thinking, needs-confirmation, and finished directly to Atelier. Atelier never edits agent configuration for you; see [docs/agent-hooks.md](docs/agent-hooks.md) for the snippets.
 
+### Archived terminals and agent usage
+
+Closing a terminal saves it to **Archived** as well as Recently closed. A still-running terminal is archived with its output at the moment you close it, and its snapshot is refreshed when it exits, is evicted from Recently closed, or when you quit Atelier from the last terminal. Restoring from the archive removes the entry; recovering it from Recently closed does too. The archive keeps the newest 500 terminals and up to about 1 MB of output each, stored in Atelier's app data folder (`~/Library/Application Support/<app id>/archive`) with owner-only permissions. Terminals still open when you quit with ⌘ Q are not closed, so they are not archived.
+
+The agent row lists CLIs found through your login shell's `PATH` (plus common install folders). Usage cards read only files the CLIs already write; Atelier makes no network requests and reads no credentials or Keychain items:
+
+- **Codex**: the plan and the 5-hour and weekly rate limits (percent used, percent left, reset time) from the latest `~/.codex/sessions` log. The figures are as of your last Codex activity; a window whose reset time has passed shows as reset.
+- **Claude Code**: tokens (input, output, and cache writes; cache reads excluded) and replies in the last 5 hours and 7 days, from `~/.claude/projects` transcripts. Claude Code does not store the remaining plan allowance locally, so the card does not show a percentage.
+- **Antigravity (`agy`)**: tokens (input and output; cache reads excluded) and replies in the last 5 hours and 7 days, from `~/.gemini/antigravity-cli/brain` transcripts. Antigravity does not store the remaining plan allowance locally, so the card does not show a percentage.
+- **Gemini CLI, Qwen Code, opencode, Kimi CLI, Cursor Agent**: shown as installed (with sign-in state where a local file indicates it); these CLIs do not record quota locally.
+
 ## Development
 
 Read [AGENTS.md](AGENTS.md) before making changes. [CONTRIBUTING.md](CONTRIBUTING.md) explains the workflow, and the [keyboard verification checklist](docs/keyboard-checklist.md) covers interaction regressions.
@@ -116,18 +133,22 @@ Backend tests launch a real login shell, verify input, Unicode, resizing, exit s
 | `src/agent.ts` | Coding-agent icons and thinking/responded/needs-confirmation activity state machine |
 | `src/color.ts` | Color conversion, contrast checks, and derived theme/split palettes |
 | `src/color-picker.ts` | Reusable inline color and tone palette picker |
-| `src/palette.ts` | App-wide command palette search, filtering, and keyboard interaction |
+| `src/palette.ts` | App-wide command palette search, filtering, and keyboard interaction (also used by Archived terminals) |
+| `src/archive.ts` | Archived terminals store (desktop: Rust backend on disk; browser preview: memory only) |
+| `src/agent-bar.ts` | Installed agent icons and local usage cards |
 | `src/transcript.ts` | In-memory xterm normal-buffer serialization for closed-terminal recovery |
 | `src/style.css` | Compact themeable interface (black/grayscale by default) |
 | `src-tauri/src/main.rs` | PTY sessions, byte output, input, resizing, lifecycle |
+| `src-tauri/src/archive.rs` | On-disk archive of closed terminals |
+| `src-tauri/src/agents.rs` | Installed agent detection and local usage parsing |
 | `src-tauri/tauri.conf.json` | Window, bundling, content-security policy |
 | `src-tauri/capabilities/` | Desktop API permissions |
 
 ## Privacy and current limits
 
-No app analytics, accounts, remote fonts, or telemetry. Commands you run can access the network normally. Shell history follows shell configuration; Atelier keeps closed-terminal state (live parked sessions and ended-session scrollback snapshots) only in memory during the current session (ended and cleared by **Clear recently closed**, eviction past 15 entries, or quitting) and never writes terminal output to disk. **Restore terminals on launch** is off by default; when enabled, Atelier stores only terminal names, split layout, split group names/colors, and each terminal's folder in local app storage, then starts fresh shells there on the next launch (falling back to your home folder if a folder was removed). Running programs, output, and history are never saved. Turning the setting off deletes the saved layout immediately, and closing every terminal clears it. Existing coding-agent CLIs can run in panes, but Atelier does not install or orchestrate agents.
+No app analytics, accounts, remote fonts, or telemetry. Commands you run can access the network normally. Shell history follows shell configuration; Atelier keeps closed-terminal state (live parked sessions and ended-session scrollback snapshots) only in memory during the current session (ended and cleared by **Clear recently closed**, eviction past 15 entries, or quitting). **Archived** is the exception: closed terminals' names, folders, and scrollback are written to the app data folder (owner-only permissions) so they survive restarts, until you remove them or use **Clear archive**. Agent usage cards only read local files written by the agent CLIs. **Restore terminals on launch** is off by default; when enabled, Atelier stores only terminal names, split layout, split group names/colors, and each terminal's folder in local app storage, then starts fresh shells there on the next launch (falling back to your home folder if a folder was removed). Running programs, output, and history are never saved. Turning the setting off deletes the saved layout immediately, and closing every terminal clears it. Existing coding-agent CLIs can run in panes, but Atelier does not install or orchestrate agents.
 
-Currently macOS-focused. Layouts and live sessions do not survive restart; quitting ends all open and parked sessions. Detached processes follow shell behavior. Drag the sidebar edge or dividers between split terminals to resize them. Double-click a divider to restore its default size. Split proportions are kept per workspace during the session. Token accounting, Git panels, and cross-restart session restoration are not implemented.
+Currently macOS-focused. Layouts and live sessions do not survive restart; quitting ends all open and parked sessions. Detached processes follow shell behavior. Drag the sidebar edge or dividers between split terminals to resize them. Double-click a divider to restore its default size. Split proportions are kept per workspace during the session. Git panels and restoring live sessions across restarts are not implemented; the archive restores saved output with a fresh shell.
 
 New panes and closed-terminal recovery track each session’s live working folder via both OSC 7 and macOS process inspection (`proc_pidinfo` / foreground process group), so changing directories works even when a shell does not emit OSC 7. Memory usage and sustained high-output workloads have not been benchmarked.
 

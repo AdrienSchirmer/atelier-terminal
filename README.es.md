@@ -33,6 +33,8 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 - Colores ANSI, Unicode, historial de salida, programas interactivos, redimensionado y Ctrl+C.
 - Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, recuperar terminales cerradas recientemente, crear terminales e ir directo a ajustes.
 - Recuperación de terminales cerradas recientemente durante la sesión actual con ⌘ ⇧ T (Ctrl+Shift+T fuera de macOS), el menú de cerradas recientes de la barra superior, el menú contextual de pestañas o la paleta de comandos: mantiene las sesiones cerradas activas en segundo plano para restaurar exactamente la shell o CLI en ejecución (como agentes de programación, editores o TUIs interactivos), la carpeta actual, la posición de desplazamiento, el historial, el nombre y la posición en la vista dividida sin reiniciar, o restaura la salida previa junto con una shell nueva en su última carpeta si el proceso ya había terminado. Usa **Clear recently closed** (o sal de Atelier) para finalizar las sesiones guardadas.
+- Terminales **Archived** en la parte inferior de la barra lateral: cada terminal cerrada se guarda (nombre, carpeta, agente e historial de salida) y sobrevive a los reinicios. Abre el archivo para buscar, restaurar una terminal (su salida guardada más una shell nueva en su carpeta, o la propia sesión activa si sigue en reserva en Recently closed), eliminar entradas o vaciarlo.
+- Una fila con las CLIs de agentes de programación instaladas (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) encima de **Archived**. Pasa el cursor o llega con las flechas a un icono para ver el uso que esas CLIs registran localmente.
 - Búsqueda dentro de la terminal activa (⌘ F / Ctrl+F fuera de macOS, o el botón de búsqueda de cada panel) y copiar/pegar nativo.
 - Barra lateral ocultable, ajustes separados de tamaño de texto y zoom general, color principal personalizable de la terminal (con superficies, bordes y texto derivados automáticamente) indicadores opcionales de estado de agentes para `agy` (Gemini), `claude` y `codex`, y un ajuste opcional **Restore terminals on launch**, todo guardado localmente.
 - Navegación por teclado entre espacios, acciones de la barra lateral, herramientas y controles de paneles.
@@ -74,6 +76,10 @@ En **Settings**, Arriba/Abajo recorre Terminal font size, App zoom, la paleta de
 
 En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal (o Close & quit en la última terminal abierta). Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
 
+Los iconos de agentes y el botón **Archived** del pie de la barra lateral forman parte del mismo orden de flechas. Enfocar un icono de agente con el teclado muestra su tarjeta de uso (igual que al pasar el cursor); Enter vuelve a leer su uso. Enter sobre **Archived** abre el archivo.
+
+En **Archived terminals**, escribe para filtrar por nombre, carpeta o agente. Arriba/Abajo recorren las entradas de forma circular; Enter restaura la terminal resaltada; ⌘ Delete (Backspace) la elimina cuando el campo de búsqueda está vacío (si no, edita el texto con normalidad). **Clear archive** (accesible con Tab) pide una segunda pulsación antes de borrarlo todo. Escape, hacer clic fuera o el botón de cerrar lo descartan y restauran el foco.
+
 ### Zoom, colores y barra lateral
 
 Dentro de la entrada de terminal, los atajos de zoom cambian el texto de todos los paneles (10–24 px; se restablece a 12 px). Tras hacer clic fuera, cambian el zoom de toda la interfaz (80–160%, en pasos del 10%; se restablece al 100%). Ambos ajustes se guardan por separado y están disponibles en **Settings**. La aplicación utiliza el zoom nativo de la vista web; la vista previa lo aproxima mediante CSS. La barra superior mantiene una altura y un espacio reservados para los botones nativos de macOS. En ventanas estrechas, las acciones muestran iconos y las pestañas se desplazan para mantener visible la seleccionada.
@@ -93,6 +99,17 @@ Cuando **Agent status** está activado en **Settings** (⌘ ,) o se alterna desd
 Desactivar **Agent status** restaura el icono estándar de terminal en toda la interfaz y detiene el sondeo de estado de agentes en segundo plano.
 
 Estos estados se deducen de la actividad del proceso y de la salida de la terminal. Para estados exactos, puedes añadir opcionalmente hooks de ciclo de vida a Claude Code (y un comando `notify` a Codex) que informan directamente a Atelier de pensando, necesita confirmación y terminado. Atelier nunca modifica la configuración de los agentes; consulta [docs/agent-hooks.md](docs/agent-hooks.md) para los fragmentos.
+
+### Terminales archivadas y uso de agentes
+
+Al cerrar una terminal se guarda en **Archived** además de en Recently closed. Una terminal que sigue en ejecución se archiva con su salida en el momento de cerrarla, y la instantánea se actualiza cuando termina, cuando sale de Recently closed o cuando sales de Atelier desde la última terminal. Restaurar desde el archivo elimina la entrada; recuperarla desde Recently closed también. El archivo conserva las 500 terminales más recientes y hasta aproximadamente 1 MB de salida de cada una, en la carpeta de datos de Atelier (`~/Library/Application Support/<app id>/archive`) con permisos solo para tu usuario. Las terminales que siguen abiertas al salir con ⌘ Q no se cierran, así que no se archivan.
+
+La fila de agentes muestra las CLIs encontradas en el `PATH` de tu shell de inicio de sesión (y en carpetas de instalación habituales). Las tarjetas de uso solo leen archivos que las CLIs ya escriben; Atelier no hace peticiones de red ni lee credenciales ni elementos del Llavero:
+
+- **Codex**: el plan y los límites de 5 horas y semanal (porcentaje usado, porcentaje restante, hora de reinicio) del registro más reciente de `~/.codex/sessions`. Los datos corresponden a tu última actividad en Codex; una ventana cuya hora de reinicio ya pasó aparece como reiniciada.
+- **Claude Code**: tokens (entrada, salida y escrituras de caché; sin lecturas de caché) y respuestas de las últimas 5 horas y 7 días, a partir de las transcripciones de `~/.claude/projects`. Claude Code no guarda localmente la asignación restante del plan, así que la tarjeta no muestra un porcentaje.
+- **Antigravity (`agy`)**: tokens (entrada y salida; sin lecturas de caché) y respuestas de las últimas 5 horas y 7 días, a partir de las transcripciones de `~/.gemini/antigravity-cli/brain`. Antigravity no guarda localmente la asignación restante del plan, así que la tarjeta no muestra un porcentaje.
+- **Gemini CLI, Qwen Code, opencode, Kimi CLI, Cursor Agent**: aparecen como instaladas (con el estado de sesión cuando un archivo local lo indica); estas CLIs no registran su cuota localmente.
 
 ## Desarrollo
 
@@ -116,18 +133,22 @@ Las pruebas del backend inician una shell real y verifican entrada, Unicode, dim
 | `src/agent.ts` | Iconos de agentes y máquina de estados pensando/respondido/necesita confirmación |
 | `src/color.ts` | Conversión de color, contraste y paletas derivadas de tema y splits |
 | `src/color-picker.ts` | Selector reutilizable en línea de paleta de color y tono |
-| `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado |
+| `src/palette.ts` | Paleta de comandos global, filtrado e interacción por teclado (también usada por Archived terminals) |
+| `src/archive.ts` | Almacén de terminales archivadas (escritorio: backend Rust en disco; vista previa en navegador: solo memoria) |
+| `src/agent-bar.ts` | Iconos de agentes instalados y tarjetas de uso local |
 | `src/transcript.ts` | Serialización en memoria del búfer normal de xterm para recuperar terminales cerradas |
 | `src/style.css` | Interfaz compacta personalizable (negro y grises por defecto) |
 | `src-tauri/src/main.rs` | Sesiones PTY, salida en bytes, entrada, dimensiones y ciclo de vida |
+| `src-tauri/src/archive.rs` | Archivo en disco de terminales cerradas |
+| `src-tauri/src/agents.rs` | Detección de agentes instalados y lectura de uso local |
 | `src-tauri/tauri.conf.json` | Ventana, empaquetado y política de seguridad de contenido |
 | `src-tauri/capabilities/` | Permisos de las API de escritorio |
 
 ## Privacidad y límites actuales
 
-Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier conserva el estado de terminales cerradas (sesiones activas en reserva e instantáneas de salida de sesiones terminadas) únicamente en memoria durante la sesión actual (se finalizan y borran con **Clear recently closed**, al superar 15 entradas o al salir) y nunca guarda la salida de terminal en disco. **Restore terminals on launch** está desactivado por defecto; al activarlo, Atelier guarda solo los nombres de las terminales, la distribución de splits, los nombres/colores de grupos y la carpeta de cada terminal en el almacenamiento local de la app, y en el siguiente inicio abre shells nuevas allí (o en tu carpeta personal si la carpeta ya no existe). Nunca se guardan programas en ejecución, salida ni historial. Desactivar el ajuste borra la distribución guardada al instante, y cerrar todas las terminales también la borra. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
+Sin analítica de aplicación, cuentas, fuentes remotas ni telemetría. Los comandos que ejecutes pueden usar la red normalmente. El historial depende de la configuración de la shell; Atelier conserva el estado de terminales cerradas (sesiones activas en reserva e instantáneas de salida de sesiones terminadas) únicamente en memoria durante la sesión actual (se finalizan y borran con **Clear recently closed**, al superar 15 entradas o al salir). **Archived** es la excepción: los nombres, carpetas e historial de salida de las terminales cerradas se escriben en la carpeta de datos de la app (con permisos solo para tu usuario) para que sobrevivan a los reinicios, hasta que las elimines o uses **Clear archive**. Las tarjetas de uso de agentes solo leen archivos locales escritos por las CLIs. **Restore terminals on launch** está desactivado por defecto; al activarlo, Atelier guarda solo los nombres de las terminales, la distribución de splits, los nombres/colores de grupos y la carpeta de cada terminal en el almacenamiento local de la app, y en el siguiente inicio abre shells nuevas allí (o en tu carpeta personal si la carpeta ya no existe). Nunca se guardan programas en ejecución, salida ni historial. Desactivar el ajuste borra la distribución guardada al instante, y cerrar todas las terminales también la borra. Puedes utilizar herramientas de agentes de programación en los paneles, pero Atelier no las instala ni las coordina.
 
-La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina todas las sesiones abiertas y en reserva. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado recuento de tokens, paneles de Git ni restauración tras reiniciar la app.
+La versión actual está orientada a macOS. La distribución de paneles y las sesiones no sobreviven al reinicio; salir termina todas las sesiones abiertas y en reserva. Los procesos desacoplados siguen el comportamiento de la shell. Arrastra el borde lateral o los divisores entre terminales para cambiar su tamaño. Haz doble clic para restablecerlo. Las proporciones se conservan por espacio durante la sesión. No se han implementado paneles de Git ni la restauración de sesiones activas tras reiniciar; el archivo restaura la salida guardada con una shell nueva.
 
 Los paneles nuevos y la recuperación de terminales siguen la carpeta de trabajo activa mediante OSC 7 e inspección de procesos de macOS (`proc_pidinfo` / grupo de procesos en primer plano), por lo que cambiar de carpeta funciona incluso si la shell no emite OSC 7. No se han medido el consumo de memoria ni el rendimiento con salida sostenida de gran volumen.
 

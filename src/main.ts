@@ -33,6 +33,8 @@ import {
   type AgentKind,
 } from './agent';
 import { appMarkup } from './app-markup';
+import { createAgentBar } from './agent-bar';
+import { createArchiveStore, type ArchivedTerminal } from './archive';
 import { icon } from './icons';
 import {
   anyPopupMenuOpen as findOpenMenu,
@@ -110,6 +112,7 @@ app.innerHTML = appMarkup({ fontSize, appZoom, themeColor, agentIndicatorsEnable
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const current = () => workspaces.find(workspace => workspace.key === activeWorkspace);
 const activePane = () => current()?.panes.find(pane => pane.key === current()?.activePane);
+const archive = createArchiveStore(() => { updateArchivedButton(); archivePalette?.refresh(); }, message => toast(message));
 function toast(message: string) {
   $('#toast').textContent = message;
   $('#toast').hidden = false;
@@ -1372,6 +1375,7 @@ async function quitApp() {
   if (desktop) {
     const parked = recentlyClosed.splice(0, recentlyClosed.length);
     recentMenuVersion++;
+    await Promise.all(parked.map(entry => (entry.livePane ? updateArchivedSnapshot(entry, entry.livePane) : Promise.resolve())));
     for (const entry of parked) {
       if (entry.livePane) detachAndDisposePane(entry.livePane);
     }
@@ -1395,7 +1399,7 @@ function requestClose(workspace: Workspace, pane: Pane) {
     dialog.querySelector('h1')!.textContent = closingLast ? 'Close this terminal and quit Atelier?' : 'Close this terminal?';
     dialog.querySelector('p')!.textContent = closingLast
       ? 'Closing the last open terminal quits Atelier and ends all running sessions.'
-      : `This hides the terminal and keeps its running session recoverable via Recently closed (${formatShiftShortcut('T')}) until you clear it or quit Atelier.`;
+      : `This hides the terminal and keeps its running session recoverable via Recently closed (${formatShiftShortcut('T')}) until you clear it or quit Atelier. Its name, folder, and output are also saved to Archived.`;
     const confirmButton = $<HTMLButtonElement>('#confirm-close');
     confirmButton.textContent = closingLast ? 'Close & quit' : 'Close terminal';
     confirmButton.onclick = () => {
@@ -1406,6 +1410,25 @@ function requestClose(workspace: Workspace, pane: Pane) {
     dialog.showModal();
     dialog.querySelector<HTMLButtonElement>('[data-dismiss]')!.focus();
   } else void closePane(workspace, pane);
+}
+
+function archivedFromClosed(entry: ClosedTerminal): ArchivedTerminal {
+  return {
+    id: entry.id,
+    tabName: entry.tabName,
+    cwd: entry.cwd,
+    agent: entry.agent,
+    foregroundProcess: entry.foregroundProcess,
+    closedAt: entry.closedAt,
+  };
+}
+// Refresh an archived snapshot with the latest scrollback, unless the user removed it meanwhile.
+function updateArchivedSnapshot(entry: ClosedTerminal, pane: Pane): Promise<void> {
+  if (!archive.has(entry.id) || pane.disposed) return Promise.resolve();
+  return archive.put(
+    { ...archivedFromClosed(entry), cwd: pane.cwd || entry.cwd, closedAt: archive.get(entry.id)?.closedAt ?? entry.closedAt },
+    serializeTerminalTranscript(pane.terminal),
+  );
 }
 
 function recordClosedTerminal(workspace: Workspace, pane: Pane, transcript: string, livePane?: Pane): ClosedTerminal {
@@ -1448,7 +1471,10 @@ function recordClosedTerminal(workspace: Workspace, pane: Pane, transcript: stri
   if (recentlyClosed.length > MAX_CLOSED_TERMINALS) {
     const evicted = recentlyClosed.splice(MAX_CLOSED_TERMINALS);
     for (const old of evicted) {
-      if (old.livePane) void terminateAndDisposePane(old.livePane);
+      if (old.livePane) {
+        void updateArchivedSnapshot(old, old.livePane);
+        void terminateAndDisposePane(old.livePane);
+      }
     }
   }
   recentMenuVersion++;
@@ -1463,6 +1489,7 @@ function recoverClosedTerminal(id?: string): boolean {
   }
   const [entry] = recentlyClosed.splice(index, 1);
   recentMenuVersion++;
+  void archive.remove(entry.id);
   const existingSplit = entry.wasSplit
     ? workspaces.find(item => item.key === entry.workspaceKey && item.panes.length < 4)
     : undefined;
@@ -1589,6 +1616,14 @@ async function closePane(workspace: Workspace, pane: Pane) {
         ? (pane.status === 'running' || pane.status === 'starting')
         : (pane.status === 'preview'));
     if (closingLastNow) {
+      await archive.put({
+        id: crypto.randomUUID(),
+        tabName: pane.tabName,
+        cwd: pane.cwd,
+        agent: pane.agent,
+        foregroundProcess: pane.foregroundProcess,
+        closedAt: Date.now(),
+      }, serializeTerminalTranscript(pane.terminal));
       if (pane.info) {
         try { await invoke('close_session', { id: pane.info.id }); }
         catch { /* Session may have already exited. */ }
@@ -1607,8 +1642,10 @@ async function closePane(workspace: Workspace, pane: Pane) {
       const entry = recordClosedTerminal(workspace, pane, '', pane);
       entry.viewportY = viewportY;
       entry.wasAtBottom = wasAtBottom;
+      void archive.put(archivedFromClosed(entry), serializeTerminalTranscript(pane.terminal));
       pane.onParkedExit = () => {
         if (pane.disposed) return;
+        void updateArchivedSnapshot(entry, pane);
         entry.transcript = serializeTerminalTranscript(pane.terminal);
         entry.cwd = pane.cwd;
         entry.title = pane.title;
@@ -1625,7 +1662,8 @@ async function closePane(workspace: Workspace, pane: Pane) {
         try { await invoke('close_session', { id: pane.info.id }); }
         catch { /* Session may have already exited. */ }
       }
-      recordClosedTerminal(workspace, pane, transcript);
+      const entry = recordClosedTerminal(workspace, pane, transcript);
+      void archive.put(archivedFromClosed(entry), transcript);
       detachAndDisposePane(pane);
     }
     const orderIndex = terminalOrder.indexOf(pane.key);
@@ -1652,6 +1690,80 @@ async function closePane(workspace: Workspace, pane: Pane) {
   } finally {
     closingPanes.delete(pane);
   }
+}
+
+async function restoreArchivedTerminal(id: string) {
+  // A still-parked session resumes live instead of from its snapshot.
+  if (recentlyClosed.some(entry => entry.id === id)) {
+    recoverClosedTerminal(id);
+    return;
+  }
+  const entry = archive.get(id);
+  if (!entry) return;
+  let transcript = '';
+  try {
+    transcript = await archive.transcript(id);
+  } catch (error) {
+    toast(`Could not read archived output: ${String(error)}`);
+  }
+  if (!archive.has(id)) return;
+  const name = uniqueRecoveredTerminalName(entry.tabName);
+  createWorkspace(name, entry.cwd, { tabName: name, transcript: transcript || undefined, fallbackCwd: '~' });
+  void archive.remove(id);
+  toast(`Restored ${name} from the archive (${shortPath(entry.cwd)}).`);
+}
+
+function archiveRelativeDate(closedAt: number): string {
+  const diff = Math.max(0, Date.now() - closedAt) / 1000;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86_400) return `${Math.floor(diff / 3600)} h ago`;
+  if (diff < 7 * 86_400) return `${Math.floor(diff / 86_400)} d ago`;
+  return new Date(closedAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: diff > 300 * 86_400 ? 'numeric' : undefined });
+}
+
+function archiveItems(): PaletteItem[] {
+  return archive.list().map(entry => {
+    const parked = recentlyClosed.find(item => item.id === entry.id);
+    const live = Boolean(desktop && parked?.livePane && !parked.livePane.disposed);
+    const parts: string[] = [];
+    if (entry.agent) parts.push(AGENT_META[entry.agent].shortLabel);
+    else if (entry.foregroundProcess) parts.push(entry.foregroundProcess);
+    parts.push(shortPath(entry.cwd));
+    return {
+      id: `archive:${entry.id}`,
+      category: 'Archived',
+      title: entry.tabName,
+      subtitle: parts.join(' · '),
+      badge: live ? `Live · ${archiveRelativeDate(entry.closedAt)}` : archiveRelativeDate(entry.closedAt),
+      icon: paneIconName(entry),
+      keywords: [entry.cwd, entry.foregroundProcess ?? '', ...(entry.agent ? AGENT_META[entry.agent].keywords : [])],
+      action: () => { void restoreArchivedTerminal(entry.id); },
+      remove: () => { void archive.remove(entry.id); },
+      removeLabel: 'Remove from archive',
+    };
+  });
+}
+
+function updateArchivedButton() {
+  const count = archive.list().length;
+  $('#archived-count').textContent = String(count);
+  const button = $<HTMLButtonElement>('#archived-button');
+  button.setAttribute('aria-label', `Archived terminals (${count})`);
+  button.title = count ? `Archived terminals (${count})` : 'No archived terminals yet';
+  const clear = document.querySelector<HTMLButtonElement>('#archive-clear');
+  if (clear) {
+    clear.disabled = count === 0;
+    if (!count) resetArchiveClear();
+  }
+}
+
+let archiveClearTimer: ReturnType<typeof setTimeout> | undefined;
+function resetArchiveClear() {
+  clearTimeout(archiveClearTimer);
+  const clear = $<HTMLButtonElement>('#archive-clear');
+  clear.classList.remove('is-confirming');
+  clear.textContent = 'Clear archive';
 }
 
 function setFieldError(input: HTMLInputElement, errorEl: HTMLElement, message?: string, baseDescribedBy?: string) {
@@ -1820,6 +1932,15 @@ function paletteItems(): PaletteItem[] {
           action: () => { void clearRecentlyClosed(); focusTerminal(); },
         }]
       : []),
+    {
+      id: 'action:open-archive',
+      category: 'Actions',
+      title: 'Archived terminals…',
+      subtitle: archive.list().length ? `${archive.list().length} saved · restore with output history` : 'No archived terminals yet',
+      icon: 'archive',
+      keywords: ['archive', 'archived', 'history', 'closed', 'old', 'restore', 'saved', 'past', 'terminal'],
+      action: () => openArchive(),
+    },
     {
       id: 'action:new-workspace',
       category: 'Actions',
@@ -2051,6 +2172,43 @@ const commandPalette = createCommandPalette({
   getItems: paletteItems,
   renderIcon: icon,
   fallbackFocus: focusTerminal,
+});
+const archivePalette = createCommandPalette({
+  dialog: $<HTMLDialogElement>('#archive-dialog'),
+  input: $<HTMLInputElement>('#archive-input'),
+  list: $('#archive-list'),
+  status: $('#archive-status'),
+  closeButton: $<HTMLButtonElement>('#archive-close'),
+  getItems: archiveItems,
+  renderIcon: icon,
+  fallbackFocus: focusTerminal,
+  idPrefix: 'archive-option',
+  groupLabels: false,
+  emptyText: query => (query ? 'No matching archived terminals.' : 'No archived terminals yet. Closed terminals appear here.'),
+});
+function openArchive() {
+  const openMenu = anyPopupMenuOpen();
+  if (openMenu) closeMenuPopover(openMenu);
+  if (document.querySelector('dialog[open]')) return;
+  resetArchiveClear();
+  archivePalette.open();
+}
+$('#archived-button').addEventListener('click', openArchive);
+$('#archive-dialog').addEventListener('close', resetArchiveClear);
+// Clearing is permanent, so it takes a second press to confirm.
+$('#archive-clear').addEventListener('click', () => {
+  const clear = $<HTMLButtonElement>('#archive-clear');
+  if (!archive.list().length) return;
+  if (!clear.classList.contains('is-confirming')) {
+    clear.classList.add('is-confirming');
+    clear.textContent = `Confirm: delete ${archive.list().length}`;
+    clearTimeout(archiveClearTimer);
+    archiveClearTimer = setTimeout(resetArchiveClear, 4000);
+    return;
+  }
+  resetArchiveClear();
+  void archive.clear();
+  $<HTMLInputElement>('#archive-input').focus();
 });
 function openSearch() {
   if (!activePane()) return;
@@ -3094,6 +3252,9 @@ function restoreSavedSession(): boolean {
 }
 
 setSidebarHidden(sidebarHidden);
+updateArchivedButton();
+void archive.load();
+void createAgentBar($('#agent-bar'), $('#agent-usage-card')).load();
 if (!(restoreSessionEnabled && restoreSavedSession())) createWorkspace(undefined, '~');
 if (appZoom !== 1) setAppZoom(appZoom);
 

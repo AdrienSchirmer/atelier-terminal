@@ -12,6 +12,9 @@ use std::{
 };
 use tauri::{ipc::Channel, Manager, State};
 
+mod agents;
+mod archive;
+
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 enum TerminalEvent {
@@ -943,6 +946,7 @@ fn quit_app(app: tauri::AppHandle, sessions: State<'_, Sessions>) {
 fn main() {
     tauri::Builder::default()
         .manage(Sessions::default())
+        .manage(archive::ArchiveLock::default())
         .menu(|app| {
             use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
             // Keep native clipboard support, but leave Cmd+W to pane handling.
@@ -988,7 +992,14 @@ fn main() {
             resize_session,
             get_session_state,
             close_session,
-            quit_app
+            quit_app,
+            archive::archive_list,
+            archive::archive_put,
+            archive::archive_transcript,
+            archive::archive_remove,
+            archive::archive_clear,
+            agents::detect_agents,
+            agents::agent_usage
         ])
         .build(tauri::generate_context!())
         .expect("Could not start Atelier")

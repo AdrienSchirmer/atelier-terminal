@@ -1,6 +1,6 @@
 import { renderAgentStatusIndicator, type AgentActivityState } from './agent';
 
-export type PaletteCategory = 'Terminals' | 'Recently closed' | 'Actions' | 'Settings';
+export type PaletteCategory = 'Terminals' | 'Recently closed' | 'Actions' | 'Settings' | 'Archived';
 
 export type PaletteItem = {
   id: string;
@@ -14,6 +14,9 @@ export type PaletteItem = {
   icon: string;
   keywords?: string[];
   action: () => void;
+  // Optional secondary action (remove button, or ⌘ Delete while the search field is empty).
+  remove?: () => void;
+  removeLabel?: string;
 };
 
 export type CommandPaletteOptions = {
@@ -25,6 +28,9 @@ export type CommandPaletteOptions = {
   getItems: () => PaletteItem[];
   renderIcon: (name: string) => string;
   fallbackFocus: () => void;
+  idPrefix?: string;
+  emptyText?: (query: string) => string;
+  groupLabels?: boolean;
 };
 
 export type CommandPaletteController = {
@@ -32,9 +38,11 @@ export type CommandPaletteController = {
   close: () => void;
   toggle: () => void;
   isOpen: () => boolean;
+  // Re-read items while open, keeping the highlighted position.
+  refresh: () => void;
 };
 
-const CATEGORY_ORDER: PaletteCategory[] = ['Terminals', 'Recently closed', 'Actions', 'Settings'];
+const CATEGORY_ORDER: PaletteCategory[] = ['Terminals', 'Recently closed', 'Actions', 'Settings', 'Archived'];
 
 function subsequenceScore(text: string, query: string): number {
   let ti = 0;
@@ -92,6 +100,9 @@ function scoreItem(item: PaletteItem, query: string): number {
 
 export function createCommandPalette(options: CommandPaletteOptions): CommandPaletteController {
   const { dialog, input, list, status, closeButton, getItems, renderIcon, fallbackFocus } = options;
+  const idPrefix = options.idPrefix ?? 'palette-option';
+  const groupLabels = options.groupLabels ?? true;
+  const emptyText = options.emptyText ?? (() => 'No matching terminals, actions, or settings.');
 
   let allItems: PaletteItem[] = [];
   let filtered: PaletteItem[] = [];
@@ -118,7 +129,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       if (selected && scrollIntoView) node.scrollIntoView({ block: 'nearest' });
     });
     if (filtered.length > 0 && activeIndex >= 0 && activeIndex < filtered.length) {
-      input.setAttribute('aria-activedescendant', `palette-option-${activeIndex}`);
+      input.setAttribute('aria-activedescendant', `${idPrefix}-${activeIndex}`);
     } else {
       input.removeAttribute('aria-activedescendant');
     }
@@ -127,7 +138,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   function buildOptionElement(item: PaletteItem, index: number, showCategory: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = `palette-item${index === activeIndex ? ' is-active' : ''}`;
-    row.id = `palette-option-${index}`;
+    row.id = `${idPrefix}-${index}`;
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', String(index === activeIndex));
     row.dataset.paletteIndex = String(index);
@@ -188,6 +199,20 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       row.append(kbd);
     }
 
+    if (item.remove) {
+      const remove = document.createElement('span');
+      remove.className = 'palette-item-remove';
+      remove.setAttribute('aria-hidden', 'true');
+      remove.title = item.removeLabel ?? 'Remove';
+      remove.innerHTML = renderIcon('close');
+      remove.addEventListener('click', event => {
+        event.stopPropagation();
+        activeIndex = index;
+        removeSelected();
+      });
+      row.append(remove);
+    }
+
     row.addEventListener('pointerdown', event => {
       if (event.button === 0) event.preventDefault();
     });
@@ -206,7 +231,8 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
     return row;
   }
 
-  function render() {
+  function render(keepIndex = false) {
+    const previousIndex = activeIndex;
     const query = input.value.trim().toLowerCase();
     if (!query) {
       const ordered: PaletteItem[] = [];
@@ -224,13 +250,14 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
         .map(entry => entry.item);
     }
 
-    activeIndex = filtered.length > 0 ? 0 : -1;
+    activeIndex = filtered.length > 0 ? (keepIndex ? Math.min(Math.max(previousIndex, 0), filtered.length - 1) : 0) : -1;
+    const previousScroll = list.scrollTop;
     list.replaceChildren();
 
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'palette-empty';
-      empty.textContent = 'No matching terminals, actions, or settings.';
+      empty.textContent = emptyText(query);
       list.append(empty);
       input.removeAttribute('aria-activedescendant');
       announceStatus('No matching results');
@@ -248,11 +275,16 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
         const labelId = `palette-group-${category.toLowerCase().replace(/\s+/g, '-')}`;
         group.setAttribute('aria-labelledby', labelId);
 
-        const label = document.createElement('div');
-        label.className = 'palette-group-label';
-        label.id = labelId;
-        label.textContent = category;
-        group.append(label);
+        if (groupLabels) {
+          const label = document.createElement('div');
+          label.className = 'palette-group-label';
+          label.id = labelId;
+          label.textContent = category;
+          group.append(label);
+        } else {
+          group.setAttribute('aria-label', category);
+          group.removeAttribute('aria-labelledby');
+        }
 
         for (const item of items) {
           group.append(buildOptionElement(item, optionIndex++, false));
@@ -265,9 +297,22 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
       });
     }
 
-    updateActiveOption(false);
-    list.scrollTop = 0;
+    list.scrollTop = keepIndex ? previousScroll : 0;
+    updateActiveOption(keepIndex);
     announceStatus(`${filtered.length} ${filtered.length === 1 ? 'result' : 'results'}`);
+  }
+
+  function removeSelected() {
+    const selected = filtered[activeIndex];
+    if (!selected?.remove) return;
+    selected.remove();
+    refresh();
+  }
+
+  function refresh() {
+    if (!dialog.open) return;
+    allItems = getItems();
+    render(true);
   }
 
   function activateSelected() {
@@ -304,6 +349,13 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   list.addEventListener('pointermove', () => { pointerArmed = true; }, { passive: true });
   input.addEventListener('input', () => render());
   input.addEventListener('keydown', event => {
+    if ((event.key === 'Backspace' || event.key === 'Delete') && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+      && !event.isComposing && input.value === '' && filtered[activeIndex]?.remove) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) removeSelected();
+      return;
+    }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (event.isComposing || event.keyCode === 229) return;
@@ -373,5 +425,6 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
     close,
     toggle,
     isOpen: () => dialog.open,
+    refresh,
   };
 }
