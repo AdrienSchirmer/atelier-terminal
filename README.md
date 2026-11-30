@@ -92,6 +92,8 @@ When **Agent status** is enabled in **Settings** (⌘ ,) or toggled from the com
 
 Disabling **Agent status** restores the standard terminal icon everywhere and turns off background agent status polling.
 
+These states are inferred from process activity and terminal output. For exact states, you can optionally add lifecycle hooks to Claude Code (and a `notify` command to Codex) that report thinking, needs-confirmation, and finished directly to Atelier. Atelier never edits agent configuration for you; see [docs/agent-hooks.md](docs/agent-hooks.md) for the snippets.
+
 ## Development
 
 Read [AGENTS.md](AGENTS.md) before making changes. [CONTRIBUTING.md](CONTRIBUTING.md) explains the workflow, and the [keyboard verification checklist](docs/keyboard-checklist.md) covers interaction regressions.

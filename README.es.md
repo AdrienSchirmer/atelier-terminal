@@ -92,6 +92,8 @@ Cuando **Agent status** está activado en **Settings** (⌘ ,) o se alterna desd
 
 Desactivar **Agent status** restaura el icono estándar de terminal en toda la interfaz y detiene el sondeo de estado de agentes en segundo plano.
 
+Estos estados se deducen de la actividad del proceso y de la salida de la terminal. Para estados exactos, puedes añadir opcionalmente hooks de ciclo de vida a Claude Code (y un comando `notify` a Codex) que informan directamente a Atelier de pensando, necesita confirmación y terminado. Atelier nunca modifica la configuración de los agentes; consulta [docs/agent-hooks.md](docs/agent-hooks.md) para los fragmentos.
+
 ## Desarrollo
 
 Lee [AGENTS.md](AGENTS.md) antes de modificar el código. [CONTRIBUTING.md](CONTRIBUTING.md) describe el flujo de trabajo y la [lista de comprobación del teclado](docs/keyboard-checklist.md) cubre las regresiones de interacción. Estas instrucciones técnicas están en inglés.

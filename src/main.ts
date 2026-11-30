@@ -23,9 +23,11 @@ import {
 import { createColorPalette } from './color-picker';
 import { formatRecoveredTranscript, serializeTerminalTranscript } from './transcript';
 import {
+  AGENT_HOOK_OSC,
   AGENT_META,
   AGENT_STATE_LABELS,
   createAgentTracker,
+  parseAgentHookPayload,
   renderAgentStatusIndicator,
   type AgentActivityState,
   type AgentKind,
@@ -1147,6 +1149,15 @@ function addPane(workspace: Workspace, cwd = workspace.cwd, splitOptions?: { tar
         else updateChrome();
       }
     } catch { /* Ignore malformed shell metadata. */ }
+    return true;
+  });
+  // Exact agent lifecycle signals from opt-in agent hooks (see README: Exact agent status).
+  terminal.parser.registerOscHandler(AGENT_HOOK_OSC, data => {
+    const parsed = parseAgentHookPayload(data);
+    if (parsed && pane.agentTracker.onHookSignal(parsed.signal, parsed.agent) && syncPaneAgentSnapshot(pane)) {
+      if (pane.parked) syncParkedEntry(pane);
+      else renderSidebar();
+    }
     return true;
   });
   terminal.onResize(({ rows, cols }) => {

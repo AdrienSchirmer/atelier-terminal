@@ -101,6 +101,7 @@ const THINKING_SILENCE_MS = 2400;
 // Longer fallback while the agent's title shows a spinner, in case the title stops updating.
 const TITLE_THINKING_SILENCE_MS = 8000;
 const COMPLETION_DEBOUNCE_MS = 350;
+const HOOKED_THINKING_SILENCE_MS = 20_000;
 const CANCEL_WINDOW_MS = 2200;
 const MISSING_PROCESS_GRACE = 2;
 const CPU_KEEPALIVE_THRESHOLD_NS = 100_000_000; // 100ms CPU delta
@@ -169,6 +170,19 @@ function detectAgentFromTitle(title: string): AgentKind | undefined {
   return undefined;
 }
 
+// Exact lifecycle signals an agent's own hooks send through the Atelier OSC sequence.
+export type AgentHookSignal = 'idle' | 'thinking' | 'waiting' | 'done' | 'end';
+export const AGENT_HOOK_OSC = 6973;
+const HOOK_SIGNALS: readonly AgentHookSignal[] = ['idle', 'thinking', 'waiting', 'done', 'end'];
+
+// Payload format: `agent;<signal>[;<claude|codex|agy>]`.
+export function parseAgentHookPayload(data: string): { signal: AgentHookSignal; agent?: AgentKind } | undefined {
+  const [kind, signal, agent] = data.trim().split(';');
+  if (kind !== 'agent' || !HOOK_SIGNALS.includes(signal as AgentHookSignal)) return undefined;
+  const known = agent === 'claude' || agent === 'codex' || agent === 'agy' ? agent : undefined;
+  return { signal: signal as AgentHookSignal, agent: known };
+}
+
 export type AgentSnapshot = {
   agent?: AgentKind;
   state: AgentActivityState;
@@ -188,6 +202,7 @@ export type AgentTracker = {
   onFocusChange: (focused: boolean, now?: number) => boolean;
   onEngage: (now?: number) => boolean;
   onSessionEnded: () => boolean;
+  onHookSignal: (signal: AgentHookSignal, agent: AgentKind | undefined, now?: number) => boolean;
   tick: (isFocused: boolean, now?: number) => boolean;
   snapshot: () => AgentSnapshot;
 };
@@ -197,6 +212,9 @@ export function createAgentTracker(): AgentTracker {
 
   let processAgent: AgentKind | undefined;
   let titleAgent: AgentKind | undefined;
+  let hookAgent: AgentKind | undefined;
+  // Once an agent's hooks report turn starts, they are authoritative and output heuristics stand down.
+  let hooked = false;
   let missingProcessCount = 0;
   let state: AgentActivityState = 'active';
   let detectedAt = 0;
@@ -214,7 +232,7 @@ export function createAgentTracker(): AgentTracker {
   let lastActivityAt = 0;
 
   function activeAgent(): AgentKind | undefined {
-    return processAgent ?? titleAgent;
+    return processAgent ?? titleAgent ?? hookAgent;
   }
 
   function resetActivityState(now: number) {
@@ -226,12 +244,14 @@ export function createAgentTracker(): AgentTracker {
     completionSignalAt = 0;
     titleWasWorking = false;
     lastActivityAt = now;
+    hooked = false;
   }
 
   function clearAgent(): boolean {
     const had = activeAgent() !== undefined || state !== 'active';
     processAgent = undefined;
     titleAgent = undefined;
+    hookAgent = undefined;
     missingProcessCount = 0;
     resetActivityState(0);
     return had;
@@ -282,11 +302,13 @@ export function createAgentTracker(): AgentTracker {
     if (agent) {
       missingProcessCount = 0;
       if (processAgent !== agent) {
+        const wasHooked = hooked && hookAgent === agent;
         processAgent = agent;
         titleAgent = undefined;
-        resetActivityState(now);
+        // Hooks often report before the first process poll; keep their state for the same agent.
+        if (!wasHooked) resetActivityState(now);
       }
-      if (cpuNs !== undefined) {
+      if (cpuNs !== undefined && !hooked) {
         if (lastCpuNs !== undefined && cpuNs > lastCpuNs) {
           const delta = cpuNs - lastCpuNs;
           if (state === 'thinking' && delta >= CPU_KEEPALIVE_THRESHOLD_NS) {
@@ -307,6 +329,8 @@ export function createAgentTracker(): AgentTracker {
       lastCpuNs = undefined;
       if (!foregroundProcess) {
         titleAgent = undefined;
+        // Back at the shell prompt: a hook-only agent has exited.
+        if (hookAgent && !processAgent) clearAgent();
       }
       if (processAgent) {
         missingProcessCount++;
@@ -340,7 +364,7 @@ export function createAgentTracker(): AgentTracker {
       }
     }
 
-    if (!activeAgent()) {
+    if (!activeAgent() || hooked) {
       return prevAgent !== activeAgent() || prevState !== state;
     }
 
@@ -367,6 +391,12 @@ export function createAgentTracker(): AgentTracker {
 
     const prevState = state;
     const sample = raw.length > 4096 ? raw.slice(-4096) : raw;
+
+    if (hooked) {
+      // Agents redraw their working timer continuously; output only keeps the silence fallback fresh.
+      if (state === 'thinking' && stripAnsi(sample).trim()) lastThinkingSignalAt = now;
+      return false;
+    }
 
     if (state === 'waiting') return false;
 
@@ -448,11 +478,45 @@ export function createAgentTracker(): AgentTracker {
     return clearAgent();
   }
 
+  function onHookSignal(signal: AgentHookSignal, agent: AgentKind | undefined, now = Date.now()): boolean {
+    const prevAgent = activeAgent();
+    const prevState = state;
+    if (signal === 'end') {
+      if (!processAgent) clearAgent();
+      else {
+        resetActivityState(now);
+        hookAgent = undefined;
+      }
+      return prevAgent !== activeAgent() || prevState !== state;
+    }
+    if (agent && !processAgent && !titleAgent && hookAgent !== agent) {
+      hookAgent = agent;
+      resetActivityState(now);
+    }
+    if (!activeAgent()) return false;
+    // Only agents that report turn starts take over; partial hooks (e.g. done-only) refine heuristics.
+    if (signal === 'thinking') hooked = true;
+    titleWasWorking = false;
+    if (signal === 'thinking') enterThinking(now);
+    else if (signal === 'waiting') enterWaiting(now);
+    else if (signal === 'done') enterResponded(now);
+    else if (state !== 'responded') state = 'active';
+    return prevAgent !== activeAgent() || prevState !== state;
+  }
+
   function tick(_isFocused: boolean, now = Date.now()): boolean {
     if (!activeAgent()) return false;
     const prevState = state;
 
-    if (state === 'thinking') {
+    if (state === 'thinking' && hooked) {
+      // Interrupting a turn does not run Stop hooks; a recent Esc/Ctrl+C or prolonged silence ends it.
+      const silentFor = now - Math.max(lastThinkingSignalAt, thinkingStartedAt);
+      const interrupted = lastCancelAt >= thinkingStartedAt && now - lastCancelAt >= CANCEL_WINDOW_MS;
+      if (interrupted || silentFor >= HOOKED_THINKING_SILENCE_MS) {
+        state = 'active';
+        lastActivityAt = now;
+      }
+    } else if (state === 'thinking') {
       const silentFor = now - Math.max(lastThinkingSignalAt, thinkingStartedAt);
       const completedViaSignal =
         completionSignalAt > 0 && now - completionSignalAt >= COMPLETION_DEBOUNCE_MS;
@@ -489,6 +553,7 @@ export function createAgentTracker(): AgentTracker {
     onFocusChange,
     onEngage,
     onSessionEnded,
+    onHookSignal,
     tick,
     snapshot,
   };
