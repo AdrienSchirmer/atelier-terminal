@@ -88,7 +88,7 @@ When **Agent status** is enabled in **Settings** (⌘ ,) or toggled from the com
 
 - **Thinking** (animated spinner): the agent is working on a prompt (its title spinner or interrupt hint is showing). Typing in the agent's prompt never starts it.
 - **Just responded** (green): the agent finished its turn. It stays green until you click, focus, or type in that terminal.
-- **Left aside** (orange): the agent is waiting for action, or its terminal has been left idle without a new prompt.
+- **Needs confirmation** (yellow): the agent is blocked on a permission or approval prompt (for example, Claude Code's “Do you want to proceed?”, Codex's “Would you like to run…”, or Gemini's ✋). It stays yellow until you answer the prompt. Idle terminals show no indicator.
 
 Disabling **Agent status** restores the standard terminal icon everywhere and turns off background agent status polling.
 
@@ -107,7 +107,7 @@ Backend tests launch a real login shell, verify input, Unicode, resizing, exit s
 | Path | Purpose |
 | --- | --- |
 | `src/main.ts` | Workspaces, terminal views, keyboard/focus handling, Tauri IPC |
-| `src/agent.ts` | Coding-agent icons and thinking/responded/left-aside activity state machine |
+| `src/agent.ts` | Coding-agent icons and thinking/responded/needs-confirmation activity state machine |
 | `src/color.ts` | Color conversion, contrast checks, and derived theme/split palettes |
 | `src/color-picker.ts` | Reusable inline color and tone palette picker |
 | `src/palette.ts` | App-wide command palette search, filtering, and keyboard interaction |

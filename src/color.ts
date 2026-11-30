@@ -329,7 +329,7 @@ const DEFAULT_CSS_VARS: Record<string, string> = {
   '--shadow-soft': 'rgb(0 0 0 / 0.35)',
   '--agent-thinking': '#d4d4d4',
   '--agent-responded': '#4fd17c',
-  '--agent-aside': '#f59b3d',
+  '--agent-waiting': '#e8c547',
 };
 
 export function deriveTerminalTheme(inputHex: string): TerminalThemeTokens {
@@ -440,7 +440,7 @@ export function deriveTerminalTheme(inputHex: string): TerminalThemeTokens {
 
   const overlayBase = isLight ? '#000000' : '#ffffff';
   const agentResponded = ensureContrast(isLight ? '#1d8a46' : '#4fd17c', sidebar, 3.2, textExtreme);
-  const agentAside = ensureContrast(isLight ? '#c26d0a' : '#f59b3d', sidebar, 3.2, textExtreme);
+  const agentWaiting = ensureContrast(isLight ? '#9a7a00' : '#e8c547', sidebar, 3.2, textExtreme);
   const cssVars: Record<string, string> = {
     '--surface': surface,
     '--pane-header': paneHeader,
@@ -483,7 +483,7 @@ export function deriveTerminalTheme(inputHex: string): TerminalThemeTokens {
     '--shadow-soft': isLight ? 'rgb(0 0 0 / 0.16)' : 'rgb(0 0 0 / 0.35)',
     '--agent-thinking': accent,
     '--agent-responded': agentResponded,
-    '--agent-aside': agentAside,
+    '--agent-waiting': agentWaiting,
   };
 
   const terminalForeground = ensureContrast(mixHex(main, textTarget, 0.82), surface, 7.0, textExtreme);

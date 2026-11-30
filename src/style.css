@@ -42,7 +42,7 @@
   --shadow-soft: rgb(0 0 0 / 0.35);
   --agent-thinking: #d4d4d4;
   --agent-responded: #4fd17c;
-  --agent-aside: #f59b3d;
+  --agent-waiting: #e8c547;
   color: var(--text);
   background: var(--surface);
   font-synthesis: none;
@@ -1048,7 +1048,7 @@ dialog input.color-palette-hex {
   outline-offset: 2px;
 }
 
-/* Coding agent brand icons, thinking spinner, responded (green), and left-aside (orange) indicators. */
+/* Coding agent brand icons, thinking spinner, responded (green), and needs-confirmation (yellow) indicators. */
 .top-tab-icon,
 .pane-icon {
   display: inline-flex;
@@ -1079,8 +1079,8 @@ dialog input.color-palette-hex {
 .agent-status[data-agent-state="responded"] {
   color: var(--agent-responded);
 }
-.agent-status[data-agent-state="aside"] {
-  color: var(--agent-aside);
+.agent-status[data-agent-state="waiting"] {
+  color: var(--agent-waiting);
 }
 .tab-agent-status {
   margin-left: auto;

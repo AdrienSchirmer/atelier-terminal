@@ -1,5 +1,5 @@
 export type AgentKind = 'agy' | 'claude' | 'codex';
-export type AgentActivityState = 'active' | 'thinking' | 'responded' | 'aside';
+export type AgentActivityState = 'active' | 'thinking' | 'responded' | 'waiting';
 export type AgentIconKey = 'agentAgy' | 'agentClaude' | 'agentCodex';
 
 export type AgentMeta = {
@@ -38,7 +38,7 @@ export const AGENT_STATE_LABELS: Record<AgentActivityState, string> = {
   active: 'Ready',
   thinking: 'Thinking',
   responded: 'Just responded',
-  aside: 'Left aside',
+  waiting: 'Needs confirmation',
 };
 
 // Official LobeHub Icons (@lobehub/icons-static-svg) 24x24 brand SVGs.
@@ -91,7 +91,7 @@ export function renderAgentStatusIndicator(state: AgentActivityState): string {
   if (state === 'thinking') {
     return renderAgentSpinner();
   }
-  if (state === 'responded' || state === 'aside') {
+  if (state === 'responded' || state === 'waiting') {
     return '<span class="agent-status-dot" aria-hidden="true"></span>';
   }
   return '';
@@ -101,8 +101,6 @@ const THINKING_SILENCE_MS = 2400;
 // Longer fallback while the agent's title shows a spinner, in case the title stops updating.
 const TITLE_THINKING_SILENCE_MS = 8000;
 const COMPLETION_DEBOUNCE_MS = 350;
-const UNFOCUSED_ACTIVE_ASIDE_MS = 45_000;
-const FOCUSED_ACTIVE_ASIDE_MS = 180_000;
 const CANCEL_WINDOW_MS = 2200;
 const MISSING_PROCESS_GRACE = 2;
 const CPU_KEEPALIVE_THRESHOLD_NS = 100_000_000; // 100ms CPU delta
@@ -124,6 +122,11 @@ const BRAILLE_SPINNER_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯
 const TITLE_WORKING_PREFIX_RE = /^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒⣾⣽⣻⢿⡿⣟⣯⣷⠁⠂⠄⡀⢀⠠⠐⠈✦]/;
 // The interrupt hints Claude Code, Codex and Gemini print only while a turn is running.
 const OUTPUT_WORKING_RE = /\besc\s+to\s+(?:interrupt|cancel)\b|\bctrl\+c\s+to\s+(?:cancel|interrupt)\b/i;
+// Permission/approval prompts from Claude Code, Codex and Gemini that block until the user answers.
+const CONFIRM_PROMPT_RE =
+  /\bdo\s+you\s+want\s+to\s+(?:proceed|make\s+this\s+edit|create|allow|run|overwrite|delete|fetch)\b|\bwould\s+you\s+like\s+to\s+(?:run|make|apply|allow)\b|\byes,\s+proceed\b|\byes,\s+(?:and\s+)?don'?t\s+ask\s+again\b|\ballow\s+(?:execution|once|command)\b|\bapply\s+this\s+change\?|\bwaiting\s+for\s+(?:user\s+)?(?:confirmation|approval)\b/i;
+// Keys that move within a confirmation menu without answering it.
+const MENU_NAV_RE = /^(?:\x1b\[[ABCD]|\x1bO[ABCD]|\t|\x1b\[Z)+$/;
 
 function stripAnsi(raw: string): string {
   return raw
@@ -209,13 +212,12 @@ export function createAgentTracker(): AgentTracker {
   let titleWasWorking = false;
 
   let lastActivityAt = 0;
-  let unfocusedSince = 0;
 
   function activeAgent(): AgentKind | undefined {
     return processAgent ?? titleAgent;
   }
 
-  function resetActivityState(now: number, isFocused: boolean) {
+  function resetActivityState(now: number) {
     state = 'active';
     detectedAt = now;
     lastCpuNs = undefined;
@@ -224,7 +226,6 @@ export function createAgentTracker(): AgentTracker {
     completionSignalAt = 0;
     titleWasWorking = false;
     lastActivityAt = now;
-    unfocusedSince = isFocused ? 0 : now;
   }
 
   function clearAgent(): boolean {
@@ -232,7 +233,7 @@ export function createAgentTracker(): AgentTracker {
     processAgent = undefined;
     titleAgent = undefined;
     missingProcessCount = 0;
-    resetActivityState(0, true);
+    resetActivityState(0);
     return had;
   }
 
@@ -253,17 +254,18 @@ export function createAgentTracker(): AgentTracker {
     completionSignalAt = 0;
   }
 
-  function enterAside(now: number) {
-    state = 'aside';
+  // Yellow stays until the user answers the prompt; focusing the pane alone does not clear it.
+  function enterWaiting(now: number) {
+    state = 'waiting';
+    titleWasWorking = false;
     completionSignalAt = 0;
     lastActivityAt = now;
   }
 
   function acknowledge(now: number): boolean {
-    if (state !== 'responded' && state !== 'aside') return false;
+    if (state !== 'responded') return false;
     state = 'active';
     lastActivityAt = now;
-    unfocusedSince = 0;
     return true;
   }
 
@@ -271,7 +273,7 @@ export function createAgentTracker(): AgentTracker {
     agent: AgentKind | undefined,
     cpuNs: number | undefined,
     foregroundProcess: string | undefined,
-    isFocused: boolean,
+    _isFocused: boolean,
     now = Date.now(),
   ): boolean {
     const prevAgent = activeAgent();
@@ -282,7 +284,7 @@ export function createAgentTracker(): AgentTracker {
       if (processAgent !== agent) {
         processAgent = agent;
         titleAgent = undefined;
-        resetActivityState(now, isFocused);
+        resetActivityState(now);
       }
       if (cpuNs !== undefined) {
         if (lastCpuNs !== undefined && cpuNs > lastCpuNs) {
@@ -324,7 +326,7 @@ export function createAgentTracker(): AgentTracker {
   function onTitleChange(
     title: string,
     foregroundProcess: string | undefined,
-    isFocused: boolean,
+    _isFocused: boolean,
     now = Date.now(),
   ): boolean {
     const prevAgent = activeAgent();
@@ -334,7 +336,7 @@ export function createAgentTracker(): AgentTracker {
       const fallback = detectAgentFromTitle(title);
       if (fallback && titleAgent !== fallback) {
         titleAgent = fallback;
-        resetActivityState(now, isFocused);
+        resetActivityState(now);
       }
     }
 
@@ -343,8 +345,9 @@ export function createAgentTracker(): AgentTracker {
     }
 
     if (title.includes('✋')) {
-      titleWasWorking = false;
-      enterAside(now);
+      enterWaiting(now);
+    } else if (state === 'waiting') {
+      // Only the user's answer leaves the confirmation state.
     } else if (TITLE_WORKING_PREFIX_RE.test(title)) {
       titleWasWorking = true;
       enterThinking(now);
@@ -365,6 +368,15 @@ export function createAgentTracker(): AgentTracker {
     const prevState = state;
     const sample = raw.length > 4096 ? raw.slice(-4096) : raw;
 
+    if (state === 'waiting') return false;
+
+    const recentlySubmitted = lastSubmitAt > detectedAt && now - lastSubmitAt < SUBMIT_WINDOW_MS;
+    // Approval prompts only appear mid-turn; requiring that avoids matching old text on full redraws.
+    if ((state === 'thinking' || recentlySubmitted) && CONFIRM_PROMPT_RE.test(stripAnsi(sample))) {
+      enterWaiting(now);
+      return prevState !== state;
+    }
+
     if (state === 'thinking') {
       if (hasCompletionControlSequence(raw)) {
         completionSignalAt = now;
@@ -384,7 +396,6 @@ export function createAgentTracker(): AgentTracker {
     const visible = stripAnsi(sample);
     if (!visible.trim()) return false;
 
-    const recentlySubmitted = lastSubmitAt > detectedAt && now - lastSubmitAt < SUBMIT_WINDOW_MS;
     // A working hint, or a spinner frame shortly after the user sent a prompt.
     if (OUTPUT_WORKING_RE.test(visible) || (recentlySubmitted && BRAILLE_SPINNER_RE.test(visible))) {
       enterThinking(now);
@@ -400,7 +411,15 @@ export function createAgentTracker(): AgentTracker {
     const isCancel = data === '\x03' || data === '\x1b';
 
     lastActivityAt = now;
-    unfocusedSince = 0;
+
+    if (state === 'waiting') {
+      if (MENU_NAV_RE.test(data)) return false;
+      // Any answer (Enter, a menu number, y/n, Esc) resolves the prompt; the agent then resumes or stops.
+      state = 'active';
+      if (isSubmit) lastSubmitAt = now;
+      else lastNonSubmitKeystrokeAt = now;
+      return true;
+    }
 
     if (isCancel && state === 'thinking') {
       lastCancelAt = now;
@@ -416,12 +435,7 @@ export function createAgentTracker(): AgentTracker {
   }
 
   function onFocusChange(focused: boolean, now = Date.now()): boolean {
-    if (!activeAgent()) return false;
-    if (!focused) {
-      unfocusedSince = now;
-      return false;
-    }
-    unfocusedSince = 0;
+    if (!activeAgent() || !focused) return false;
     return acknowledge(now);
   }
 
@@ -434,7 +448,7 @@ export function createAgentTracker(): AgentTracker {
     return clearAgent();
   }
 
-  function tick(isFocused: boolean, now = Date.now()): boolean {
+  function tick(_isFocused: boolean, now = Date.now()): boolean {
     if (!activeAgent()) return false;
     const prevState = state;
 
@@ -456,19 +470,6 @@ export function createAgentTracker(): AgentTracker {
           completionSignalAt = 0;
         } else {
           enterResponded(now);
-        }
-      }
-    } else if (state === 'active') {
-      if (!isFocused) {
-        if (unfocusedSince === 0) unfocusedSince = now;
-        if (now - unfocusedSince >= UNFOCUSED_ACTIVE_ASIDE_MS) {
-          enterAside(now);
-        }
-      } else {
-        unfocusedSince = 0;
-        const idleSince = Math.max(lastActivityAt, detectedAt);
-        if (idleSince > 0 && now - idleSince >= FOCUSED_ACTIVE_ASIDE_MS) {
-          enterAside(now);
         }
       }
     }

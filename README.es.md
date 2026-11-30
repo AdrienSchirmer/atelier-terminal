@@ -88,7 +88,7 @@ Cuando **Agent status** está activado en **Settings** (⌘ ,) o se alterna desd
 
 - **Thinking** (ruedecita animada): el agente está trabajando en un prompt (muestra su indicador de actividad en el título o el aviso para interrumpir). Escribir en el prompt del agente nunca lo activa.
 - **Just responded** (verde): el agente terminó su turno. Sigue en verde hasta que haces clic, enfocas o escribes en esa terminal.
-- **Left aside** (naranja): el agente está esperando una acción o su terminal lleva tiempo inactiva sin un nuevo prompt.
+- **Needs confirmation** (amarillo): el agente está bloqueado en una solicitud de permiso o aprobación (por ejemplo, “Do you want to proceed?” de Claude Code, “Would you like to run…” de Codex o el ✋ de Gemini). Sigue en amarillo hasta que respondas. Las terminales inactivas no muestran indicador.
 
 Desactivar **Agent status** restaura el icono estándar de terminal en toda la interfaz y detiene el sondeo de estado de agentes en segundo plano.
 
