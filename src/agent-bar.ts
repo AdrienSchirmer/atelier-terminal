@@ -19,6 +19,7 @@ type AgentUsage = {
   plan?: string | null;
   windows: UsageWindow[];
   updatedAt?: number | null;
+  limitsUpdatedAt?: number | null;
   source?: string | null;
 };
 
@@ -85,12 +86,56 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 
 export type AgentBar = { load: () => Promise<void> };
 
+const ORDER_KEY = 'atelier.agentOrder';
+// Press and hold this long (without moving) to pick up an icon for reordering.
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP_PX = 6;
+
+function savedOrder(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Saved order first; agents not in it yet keep their detection order after them.
+function applySavedOrder(agents: InstalledAgent[]): InstalledAgent[] {
+  const order = savedOrder();
+  const rank = (id: string) => {
+    const index = order.indexOf(id);
+    return index === -1 ? order.length : index;
+  };
+  return agents.map((agent, index) => ({ agent, index }))
+    .sort((a, b) => rank(a.agent.id) - rank(b.agent.id) || a.index - b.index)
+    .map(entry => entry.agent);
+}
+
 export function createAgentBar(bar: HTMLElement, card: HTMLElement): AgentBar {
   const usageCache = new Map<string, { at: number; usage?: AgentUsage; error?: string }>();
   const inflight = new Map<string, Promise<void>>();
   let hovered: string | null = null;
   let focused: string | null = null;
   let shown: string | null = null;
+  let dragging: HTMLButtonElement | null = null;
+  let suppressClick = false;
+
+  function chips(): HTMLButtonElement[] {
+    return [...bar.querySelectorAll<HTMLButtonElement>('[data-agent-id]')];
+  }
+
+  function persistOrder() {
+    const visible = chips().map(chip => chip.dataset.agentId!);
+    // Keep agents that are not installed right now in their saved relative position at the end.
+    const rest = savedOrder().filter(id => !visible.includes(id));
+    localStorage.setItem(ORDER_KEY, JSON.stringify([...visible, ...rest]));
+  }
+
+  function refreshCardAnchor() {
+    shown = null;
+    sync();
+  }
 
   function renderCard(id: string) {
     const entry = usageCache.get(id);
@@ -145,13 +190,18 @@ export function createAgentBar(bar: HTMLElement, card: HTMLElement): AgentBar {
     }
     let note: string;
     if (id === 'codex' && !usage?.windows.length) note = 'No rate-limit data in recent Codex sessions yet.';
-    else if (id === 'claude' || id === 'agy') note = 'Remaining plan allowance isn’t stored locally. Tokens exclude cache reads.';
+    else if (id === 'claude') {
+      note = typeof usage?.limitsUpdatedAt === 'number'
+        ? 'Plan limits are from Claude Code’s last usage check; /usage refreshes them. Tokens exclude cache reads.'
+        : 'No cached plan limits yet; /usage in Claude Code records them. Tokens exclude cache reads.';
+    } else if (id === 'agy') note = 'Remaining plan allowance isn’t stored locally. Tokens exclude cache reads.';
     else if (!usage?.windows.length) note = 'Usage isn’t reported locally by this CLI.';
     else note = '';
     if (note) card.append(el('p', 'agent-card-note', note));
     if (usage?.source) {
+      const limits = typeof usage.limitsUpdatedAt === 'number' ? `Limits checked ${relativeTime(usage.limitsUpdatedAt)} · ` : '';
       const updated = typeof usage.updatedAt === 'number' ? `Last activity ${relativeTime(usage.updatedAt)} · ` : '';
-      card.append(el('p', 'agent-card-source', `${updated}${usage.source}`));
+      card.append(el('p', 'agent-card-source', `${limits}${updated}${usage.source}`));
     }
   }
 
@@ -173,7 +223,7 @@ export function createAgentBar(bar: HTMLElement, card: HTMLElement): AgentBar {
 
   function sync() {
     const keyboard = document.body.classList.contains('app-navigation');
-    const id = hovered ?? (keyboard ? focused : null);
+    const id = dragging ? null : hovered ?? (keyboard ? focused : null);
     if (!id) {
       shown = null;
       card.hidden = true;
@@ -190,7 +240,102 @@ export function createAgentBar(bar: HTMLElement, card: HTMLElement): AgentBar {
     void fetchUsage(id);
   }
 
-  function render(agents: InstalledAgent[]) {
+  // Option+Arrow moves the focused icon one place. Focus stays on it: its neighbour is moved
+  // instead, because moving a focused node in the DOM blurs it.
+  function moveWithKeyboard(button: HTMLButtonElement, event: KeyboardEvent) {
+    if (event.isComposing || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const earlier = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+    const later = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+    if (!earlier && !later) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (earlier && button.previousElementSibling) bar.insertBefore(button.previousElementSibling, button.nextSibling);
+    else if (later && button.nextElementSibling) bar.insertBefore(button.nextElementSibling, button);
+    else return;
+    persistOrder();
+    refreshCardAnchor();
+  }
+
+  function startPress(button: HTMLButtonElement, down: PointerEvent) {
+    if (down.button !== 0 || down.ctrlKey || down.metaKey || down.altKey || down.shiftKey || dragging) return;
+    const originalOrder = chips();
+    const startX = down.clientX;
+    const startY = down.clientY;
+    let lifted = false;
+    const timer = window.setTimeout(() => {
+      lifted = true;
+      dragging = button;
+      button.classList.add('is-dragging');
+      document.body.classList.add('agent-reordering');
+      sync();
+    }, LONG_PRESS_MS);
+
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== down.pointerId) return;
+      if (!lifted) {
+        if (Math.hypot(event.clientX - startX, event.clientY - startY) > LONG_PRESS_SLOP_PX) finish(false);
+        return;
+      }
+      event.preventDefault();
+      reorderToward(button, event.clientX, event.clientY);
+    };
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerId === down.pointerId) finish(true);
+    };
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId === down.pointerId) finish(true);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !lifted) return;
+      event.preventDefault();
+      event.stopPropagation();
+      bar.append(...originalOrder);
+      finish(false);
+    };
+    const finish = (commit: boolean) => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onKey, true);
+      if (!lifted) return;
+      // pointerup on the same icon is followed by a click; swallow it once.
+      suppressClick = true;
+      window.setTimeout(() => { suppressClick = false; }, 0);
+      button.classList.remove('is-dragging');
+      document.body.classList.remove('agent-reordering');
+      dragging = null;
+      if (commit) persistOrder();
+      refreshCardAnchor();
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKey, true);
+  }
+
+  // Place the dragged icon before or after the icon nearest the pointer, along the row
+  // (or the column when the sidebar is collapsed).
+  function reorderToward(dragged: HTMLButtonElement, x: number, y: number) {
+    const vertical = getComputedStyle(bar).flexDirection.startsWith('column');
+    let nearest: { chip: HTMLButtonElement; rect: DOMRect; distance: number } | null = null;
+    for (const chip of chips()) {
+      if (chip === dragged) continue;
+      const rect = chip.getBoundingClientRect();
+      const distance = Math.hypot(x - (rect.left + rect.width / 2), y - (rect.top + rect.height / 2));
+      if (!nearest || distance < nearest.distance) nearest = { chip, rect, distance };
+    }
+    if (!nearest) return;
+    const { chip, rect } = nearest;
+    const before = vertical ? y < rect.top + rect.height / 2 : x < rect.left + rect.width / 2;
+    const reference = before ? chip : chip.nextElementSibling;
+    if (reference === dragged || (before ? chip.previousElementSibling : chip.nextElementSibling) === dragged) return;
+    bar.insertBefore(dragged, reference);
+  }
+
+  function render(detected: InstalledAgent[]) {
+    const agents = applySavedOrder(detected);
     bar.replaceChildren();
     bar.hidden = agents.length === 0;
     for (const agent of agents) {
@@ -205,8 +350,17 @@ export function createAgentBar(bar: HTMLElement, card: HTMLElement): AgentBar {
       button.addEventListener('pointerleave', () => { if (hovered === agent.id) hovered = null; sync(); });
       button.addEventListener('focus', () => { focused = agent.id; sync(); });
       button.addEventListener('blur', () => { if (focused === agent.id) focused = null; sync(); });
+      button.addEventListener('pointerdown', event => startPress(button, event));
+      button.addEventListener('keydown', event => moveWithKeyboard(button, event));
       // Enter or click re-reads the local usage files immediately.
-      button.addEventListener('click', () => {
+      button.addEventListener('click', event => {
+        if (suppressClick) {
+          // The click that ends a drag must not also refresh usage.
+          suppressClick = false;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         focused = agent.id;
         usageCache.delete(agent.id);
         shown = null;

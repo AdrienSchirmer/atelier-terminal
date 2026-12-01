@@ -34,7 +34,7 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 - Paleta de comandos global (⌘ P / Ctrl+P fuera de macOS, o el botón de búsqueda de la barra superior) para cambiar entre terminales abiertas por nombre, recuperar terminales cerradas recientemente, crear terminales e ir directo a ajustes.
 - Recuperación de terminales cerradas recientemente durante la sesión actual con ⌘ ⇧ T (Ctrl+Shift+T fuera de macOS), el menú de cerradas recientes de la barra superior, el menú contextual de pestañas o la paleta de comandos: mantiene las sesiones cerradas activas en segundo plano para restaurar exactamente la shell o CLI en ejecución (como agentes de programación, editores o TUIs interactivos), la carpeta actual, la posición de desplazamiento, el historial, el nombre y la posición en la vista dividida sin reiniciar, o restaura la salida previa junto con una shell nueva en su última carpeta si el proceso ya había terminado. Usa **Clear recently closed** (o sal de Atelier) para finalizar las sesiones guardadas.
 - Terminales **Archived** en la parte inferior de la barra lateral: cada terminal cerrada se guarda (nombre, carpeta, agente e historial de salida) y sobrevive a los reinicios. Abre el archivo para buscar, restaurar una terminal (su salida guardada más una shell nueva en su carpeta, o la propia sesión activa si sigue en reserva en Recently closed), eliminar entradas o vaciarlo.
-- Una fila con las CLIs de agentes de programación instaladas (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) encima de **Archived**. Pasa el cursor o llega con las flechas a un icono para ver el uso que esas CLIs registran localmente.
+- Una fila con las CLIs de agentes de programación instaladas (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) encima de **Archived**. Pasa el cursor o llega con las flechas a un icono para ver el uso que esas CLIs registran localmente. Mantén pulsado un icono y arrástralo para reordenar la fila (⌥ ← / ⌥ → sobre un icono enfocado hace lo mismo); el orden se guarda localmente.
 - Búsqueda dentro de la terminal activa (⌘ F / Ctrl+F fuera de macOS, o el botón de búsqueda de cada panel) y copiar/pegar nativo.
 - Barra lateral ocultable, ajustes separados de tamaño de texto y zoom general, color principal personalizable de la terminal (con superficies, bordes y texto derivados automáticamente) indicadores opcionales de estado de agentes para `agy` (Gemini), `claude` y `codex`, y un ajuste opcional **Restore terminals on launch**, todo guardado localmente.
 - Navegación por teclado entre espacios, acciones de la barra lateral, herramientas y controles de paneles.
@@ -59,6 +59,7 @@ Puedes copiar la aplicación compilada a Aplicaciones. Las compilaciones no est�
 | ⌘ + o ⌘ = / ⌘ − | Aumentar / reducir zoom |
 | ⌘ 0 | Restablecer el modo de zoom actual |
 | ⌘ , | Abrir Settings |
+| ⌥ ← / ⌥ → sobre un icono de agente enfocado | Moverlo antes / después en la fila de agentes |
 
 ### Foco y navegación con flechas
 
@@ -76,7 +77,7 @@ En **Settings**, Arriba/Abajo recorre Terminal font size, App zoom, la paleta de
 
 En la **confirmación de cierre**, las flechas alternan entre Keep open y Close terminal (o Close & quit en la última terminal abierta). Keep open tiene el foco inicial. Enter activa el botón seleccionado y Escape cancela.
 
-Los iconos de agentes y el botón **Archived** del pie de la barra lateral forman parte del mismo orden de flechas. Enfocar un icono de agente con el teclado muestra su tarjeta de uso (igual que al pasar el cursor); Enter vuelve a leer su uso. Enter sobre **Archived** abre el archivo.
+Los iconos de agentes y el botón **Archived** del pie de la barra lateral forman parte del mismo orden de flechas. Enfocar un icono de agente con el teclado muestra su tarjeta de uso (igual que al pasar el cursor); Enter vuelve a leer su uso. Opción+Izquierda/Arriba y Opción+Derecha/Abajo mueven el icono de agente enfocado un puesto antes o después y mantienen el foco en él. Con el ratón, mantén pulsado un icono medio segundo hasta que se eleve, arrástralo a su nuevo sitio y suéltalo; Escape durante el arrastre lo cancela. Enter sobre **Archived** abre el archivo.
 
 En **Archived terminals**, escribe para filtrar por nombre, carpeta o agente. Arriba/Abajo recorren las entradas de forma circular; Enter restaura la terminal resaltada; ⌘ Delete (Backspace) la elimina cuando el campo de búsqueda está vacío (si no, edita el texto con normalidad). **Clear archive** (accesible con Tab) pide una segunda pulsación antes de borrarlo todo. Escape, hacer clic fuera o el botón de cerrar lo descartan y restauran el foco.
 
@@ -107,7 +108,7 @@ Al cerrar una terminal se guarda en **Archived** además de en Recently closed. 
 La fila de agentes muestra las CLIs encontradas en el `PATH` de tu shell de inicio de sesión (y en carpetas de instalación habituales). Las tarjetas de uso solo leen archivos que las CLIs ya escriben; Atelier no hace peticiones de red ni lee credenciales ni elementos del Llavero:
 
 - **Codex**: el plan y los límites de 5 horas y semanal (porcentaje usado, porcentaje restante, hora de reinicio) del registro más reciente de `~/.codex/sessions`. Los datos corresponden a tu última actividad en Codex; una ventana cuya hora de reinicio ya pasó aparece como reiniciada.
-- **Claude Code**: tokens (entrada, salida y escrituras de caché; sin lecturas de caché) y respuestas de las últimas 5 horas y 7 días, a partir de las transcripciones de `~/.claude/projects`. Claude Code no guarda localmente la asignación restante del plan, así que la tarjeta no muestra un porcentaje.
+- **Claude Code**: los límites del plan de 5 horas y semanal (porcentaje usado, porcentaje restante, hora de reinicio) de la caché de uso que Claude Code guarda en `~/.claude.json`, además de tokens (entrada, salida y escrituras de caché; sin lecturas de caché) y respuestas de las últimas 5 horas y 7 días, a partir de las transcripciones de `~/.claude/projects`. Los límites corresponden a la última comprobación de uso de Claude Code (`/usage` los actualiza) y abarcan toda tu cuenta de Claude, no solo Claude Code. La caché es un formato interno de Claude Code; si falta o cambia, la tarjeta muestra solo los tokens.
 - **Antigravity (`agy`)**: tokens (entrada y salida; sin lecturas de caché) y respuestas de las últimas 5 horas y 7 días, a partir de las transcripciones de `~/.gemini/antigravity-cli/brain`. Antigravity no guarda localmente la asignación restante del plan, así que la tarjeta no muestra un porcentaje.
 - **Gemini CLI, Qwen Code, opencode, Kimi CLI, Cursor Agent**: aparecen como instaladas (con el estado de sesión cuando un archivo local lo indica); estas CLIs no registran su cuota localmente.
 

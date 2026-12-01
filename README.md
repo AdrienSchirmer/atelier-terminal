@@ -34,7 +34,7 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 - App-wide command palette (⌘ P / Ctrl+P on non-macOS, or the top-bar search button) to switch open terminals by name, recover recently closed terminals, create terminals, and jump to settings.
 - Recover recently closed terminals during the current session with ⌘ ⇧ T (Ctrl+Shift+T on non-macOS), the top-bar Recently closed menu, the tab right-click menu, or the command palette—keeping live closed sessions parked so recovery restores the exact running shell or CLI (such as coding agents, editors, or interactive TUIs), current folder, scroll position, history, name, and split placement without restarting, and falling back to a transcript snapshot plus fresh shell in its last folder if the process has already exited. Use **Clear recently closed** (or quit Atelier) to end parked live sessions.
 - **Archived** terminals at the bottom of the sidebar: every closed terminal is saved (name, folder, agent, and scrollback) and survives restarts. Open the archive to search it, restore a terminal (its saved output plus a fresh shell in its folder, or the live session itself while it is still parked in Recently closed), remove entries, or clear it.
-- A row of installed coding-agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) above **Archived**. Hover or arrow to an icon to see the usage those CLIs record locally.
+- A row of installed coding-agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity `agy`, Qwen Code, opencode, Kimi CLI, Cursor Agent) above **Archived**. Hover or arrow to an icon to see the usage those CLIs record locally. Press and hold an icon, then drag it to reorder the row (⌥ ← / ⌥ → on a focused icon does the same); the order is saved locally.
 - In-terminal output search (⌘ F / Ctrl+F on non-macOS, or each terminal pane’s search button) and native copy/paste.
 - A hideable sidebar, separate terminal-text and app zoom settings, a customizable main terminal color (with automatically derived surfaces, borders, and text tones), optional coding-agent status indicators for `agy` (Gemini), `claude`, and `codex`, and an optional **Restore terminals on launch** setting, all saved locally.
 - Keyboard navigation across workspaces, sidebar actions, toolbar actions, and pane controls.
@@ -59,6 +59,7 @@ You can copy the built app to Applications. Builds are not signed with a distrib
 | ⌘ + or ⌘ = / ⌘ − | Zoom in / out |
 | ⌘ 0 | Reset the current zoom mode |
 | ⌘ , | Settings |
+| ⌥ ← / ⌥ → on a focused agent icon | Move it earlier / later in the agent row |
 
 ### Focus and arrow navigation
 
@@ -68,7 +69,7 @@ Click empty space outside the input to anchor navigation at the active workspace
 
 In the **command palette** (⌘ P / Ctrl+P on non-macOS), type to filter open terminals by name, create new terminals or splits, and jump directly to specific settings (such as Terminal font size, App zoom, Main color, sidebar visibility, or Keyboard shortcuts). Up/Down move through matches with wrap-around; Enter activates the highlighted result; Escape, clicking outside, or pressing ⌘ P again dismisses the palette and restores focus.
 
-The sidebar footer's agent icons and **Archived** button are part of the same arrow order. Focusing an agent icon with the keyboard shows its usage card (as hovering does); Enter re-reads its usage. Enter on **Archived** opens the archive.
+The sidebar footer's agent icons and **Archived** button are part of the same arrow order. Focusing an agent icon with the keyboard shows its usage card (as hovering does); Enter re-reads its usage. Option+Left/Up and Option+Right/Down move the focused agent icon one place earlier or later and keep focus on it. With the mouse, press and hold an icon for half a second until it lifts, drag it to a new place, and release; Escape during the drag cancels it. Enter on **Archived** opens the archive.
 
 In **Archived terminals**, type to filter by name, folder, or agent. Up/Down move through entries with wrap-around; Enter restores the highlighted terminal; ⌘ Delete (Backspace) removes it while the search field is empty (otherwise it edits text normally). **Clear archive** (reachable with Tab) asks for a second press before deleting everything. Escape, clicking outside, or the close button dismisses and restores focus.
 
@@ -107,7 +108,7 @@ Closing a terminal saves it to **Archived** as well as Recently closed. A still-
 The agent row lists CLIs found through your login shell's `PATH` (plus common install folders). Usage cards read only files the CLIs already write; Atelier makes no network requests and reads no credentials or Keychain items:
 
 - **Codex**: the plan and the 5-hour and weekly rate limits (percent used, percent left, reset time) from the latest `~/.codex/sessions` log. The figures are as of your last Codex activity; a window whose reset time has passed shows as reset.
-- **Claude Code**: tokens (input, output, and cache writes; cache reads excluded) and replies in the last 5 hours and 7 days, from `~/.claude/projects` transcripts. Claude Code does not store the remaining plan allowance locally, so the card does not show a percentage.
+- **Claude Code**: the 5-hour and weekly plan limits (percent used, percent left, reset time) from the usage cache Claude Code keeps in `~/.claude.json`, plus tokens (input, output, and cache writes; cache reads excluded) and replies in the last 5 hours and 7 days, from `~/.claude/projects` transcripts. The limits are as of Claude Code's last usage check (`/usage` refreshes them) and cover your whole Claude account, not only Claude Code. The cache is an internal Claude Code format; if it is missing or changes, the card shows only token counts.
 - **Antigravity (`agy`)**: tokens (input and output; cache reads excluded) and replies in the last 5 hours and 7 days, from `~/.gemini/antigravity-cli/brain` transcripts. Antigravity does not store the remaining plan allowance locally, so the card does not show a percentage.
 - **Gemini CLI, Qwen Code, opencode, Kimi CLI, Cursor Agent**: shown as installed (with sign-in state where a local file indicates it); these CLIs do not record quota locally.
 

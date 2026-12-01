@@ -49,6 +49,9 @@ pub struct AgentUsage {
     pub plan: Option<String>,
     pub windows: Vec<UsageWindow>,
     pub updated_at: Option<i64>,
+    // When the plan-limit percentages were last fetched, if they come from a cache
+    // separate from the activity that `updated_at` describes.
+    pub limits_updated_at: Option<i64>,
     pub source: Option<String>,
 }
 
@@ -469,11 +472,67 @@ impl TokenTally {
     }
 }
 
+// Claude Code caches the plan utilization it shows in /usage under
+// `cachedUsageUtilization` in ~/.claude.json. The format is internal and may change,
+// so anything unexpected yields no windows and the card falls back to token counts.
+// Returns the windows and when they were fetched (Unix seconds).
+pub fn claude_limits_from_config(config: &Value) -> Option<(Vec<UsageWindow>, Option<i64>)> {
+    let cache = config.get("cachedUsageUtilization")?;
+    // Ignore a cache left behind by a different account.
+    let cached_account = cache.get("accountUuid").and_then(Value::as_str);
+    let current_account = config
+        .pointer("/oauthAccount/accountUuid")
+        .and_then(Value::as_str);
+    if let (Some(cached), Some(current)) = (cached_account, current_account) {
+        if cached != current {
+            return None;
+        }
+    }
+    let utilization = cache.get("utilization")?;
+    let windows: Vec<UsageWindow> = [
+        ("five_hour", "5 h", 300),
+        ("seven_day", "Weekly", 10_080),
+        ("seven_day_opus", "Weekly Opus", 10_080),
+        ("seven_day_sonnet", "Weekly Sonnet", 10_080),
+    ]
+    .iter()
+    .filter_map(|(key, label, minutes)| {
+        let window = utilization.get(*key)?;
+        let used = window.get("utilization")?.as_f64()?;
+        Some(UsageWindow {
+            label: (*label).into(),
+            used_percent: Some(used.clamp(0.0, 100.0)),
+            window_minutes: Some(*minutes),
+            resets_at: window
+                .get("resets_at")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339),
+            ..Default::default()
+        })
+    })
+    .collect();
+    if windows.is_empty() {
+        return None;
+    }
+    let fetched_at = cache
+        .get("fetchedAtMs")
+        .and_then(Value::as_i64)
+        .map(|ms| ms / 1000);
+    Some((windows, fetched_at))
+}
+
 fn claude_usage() -> AgentUsage {
     let home = home();
-    let signed_in = fs::read_to_string(home.join(".claude.json"))
+    let config: Option<Value> = fs::read_to_string(home.join(".claude.json"))
         .ok()
-        .map(|raw| raw.contains("\"oauthAccount\""));
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let signed_in = config
+        .as_ref()
+        .map(|c| c.get("oauthAccount").is_some_and(Value::is_object));
+    let (mut windows, limits_updated_at) = config
+        .as_ref()
+        .and_then(claude_limits_from_config)
+        .unwrap_or_default();
     let mut tally = TokenTally::default();
     let since = SystemTime::now() - Duration::from_secs(7 * 86_400 + 3600);
     let mut files = Vec::new();
@@ -487,13 +546,15 @@ fn claude_usage() -> AgentUsage {
             tally.add_claude_line(line, now);
         }
     }
+    windows.extend(tally.windows());
     AgentUsage {
         id: "claude".into(),
         signed_in,
         plan: None,
-        windows: tally.windows(),
+        windows,
         updated_at: tally.latest,
-        source: Some("Claude Code transcripts".into()),
+        limits_updated_at,
+        source: Some("Claude Code transcripts and usage cache".into()),
     }
 }
 
@@ -539,6 +600,7 @@ fn agy_usage() -> AgentUsage {
         plan: None,
         windows: tally.windows(),
         updated_at: tally.latest,
+        limits_updated_at: None,
         source: Some("Antigravity transcripts".into()),
     }
 }
@@ -588,6 +650,32 @@ mod tests {
             Some(1_796_040_000)
         );
         assert_eq!(parse_rfc3339("not a date"), None);
+    }
+
+    #[test]
+    fn reads_claude_cached_limits() {
+        let config: Value = serde_json::from_str(
+            r#"{"oauthAccount":{"accountUuid":"a"},"cachedUsageUtilization":{"fetchedAtMs":1796047820788,"accountUuid":"a","utilization":{"five_hour":{"utilization":11,"resets_at":"2026-11-30T18:49:59.631242+00:00"},"seven_day":{"utilization":124,"resets_at":"2026-12-03T18:59:59+00:00"},"seven_day_opus":null}}}"#,
+        )
+        .unwrap();
+        let (windows, fetched) = claude_limits_from_config(&config).unwrap();
+        assert_eq!(fetched, Some(1_796_047_820));
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].label, "5 h");
+        assert_eq!(windows[0].used_percent, Some(11.0));
+        assert_eq!(windows[0].resets_at, parse_rfc3339("2026-11-30T18:49:59Z"));
+        assert_eq!(windows[1].label, "Weekly");
+        assert_eq!(windows[1].used_percent, Some(100.0));
+
+        let other_account: Value = serde_json::from_str(
+            r#"{"oauthAccount":{"accountUuid":"b"},"cachedUsageUtilization":{"accountUuid":"a","utilization":{"five_hour":{"utilization":11}}}}"#,
+        )
+        .unwrap();
+        assert!(claude_limits_from_config(&other_account).is_none());
+        assert!(claude_limits_from_config(
+            &serde_json::json!({"cachedUsageUtilization":{"utilization":"changed"}})
+        )
+        .is_none());
     }
 
     #[test]

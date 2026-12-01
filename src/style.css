@@ -516,6 +516,9 @@ body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select:
 .agent-chip { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: var(--radius); color: var(--text-secondary); }
 .agent-chip svg { width: 13px; height: 13px; }
 .agent-chip:hover { background: var(--surface-hover); color: var(--text-strong); }
+.agent-chip { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; touch-action: none; }
+.agent-chip.is-dragging, .agent-chip.is-dragging:hover { background: var(--active-item); color: var(--text-bright); box-shadow: inset 0 0 0 1px var(--line-hover); transform: scale(1.1); }
+body.agent-reordering, body.agent-reordering * { cursor: grabbing !important; }
 .archived-button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--radius); color: var(--text-subtle); font-size: 11px; text-align: left; }
 .archived-button svg { width: 13px; height: 13px; }
 .archived-button:hover { color: var(--text-strong); }
